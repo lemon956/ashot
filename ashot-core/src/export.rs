@@ -855,6 +855,19 @@ fn draw_ellipse(image: &mut RgbaImage, rect: Rect, color: Color, stroke_width: u
 }
 
 fn draw_counter(image: &mut RgbaImage, center: Point, number: u32, color: Color, radius: u32) {
+    if draw_cairo_overlay(image, |cr| draw_counter_cairo(cr, center, number, color, radius)) {
+        return;
+    }
+    draw_counter_bitmap_fallback(image, center, number, color, radius);
+}
+
+fn draw_counter_bitmap_fallback(
+    image: &mut RgbaImage,
+    center: Point,
+    number: u32,
+    color: Color,
+    radius: u32,
+) {
     let radius = radius.max(4) as i32;
     paint_circle(
         image,
@@ -865,8 +878,126 @@ fn draw_counter(image: &mut RgbaImage, center: Point, number: u32, color: Color,
     );
     let text = number.to_string();
     let text_color = Color::rgba(255, 255, 255, 255);
-    let origin = Point::new(center.x - text.chars().count() as f32 * 4.0, center.y - 5.0);
-    draw_bitmap_text(image, origin, &text, 8, TextWeight::Bold, text_color);
+    let digit_count = text.chars().count().max(1) as i32;
+    let safe_extent =
+        ((radius as f64 * 2.0 * COUNTER_TEXT_SAFE_DIAMETER_RATIO).floor() as i32).max(8);
+    let glyph_width_units = digit_count * 9 - 1;
+    let preferred_scale = (radius / 8).max(1);
+    let width_scale = ((safe_extent - 2).max(1) / glyph_width_units).max(1);
+    let height_scale = (safe_extent / 8).max(1);
+    let scale = preferred_scale.min(width_scale).min(height_scale).max(1);
+    let text_width = glyph_width_units * scale + 2;
+    let text_height = 8 * scale;
+    let origin =
+        Point::new(center.x - text_width as f32 / 2.0, center.y - text_height as f32 / 2.0);
+    draw_bitmap_text(image, origin, &text, (scale * 8) as u32, TextWeight::Bold, text_color);
+}
+
+const COUNTER_TEXT_SAFE_DIAMETER_RATIO: f64 = 0.75;
+
+#[derive(Debug, Clone, Copy)]
+struct CounterTextPlacement {
+    #[cfg(test)]
+    font_size: f64,
+    origin_x: f64,
+    origin_y: f64,
+    #[cfg(test)]
+    ink_x: f64,
+    #[cfg(test)]
+    ink_y: f64,
+    #[cfg(test)]
+    ink_width: f64,
+    #[cfg(test)]
+    ink_height: f64,
+}
+
+fn counter_font_description(font_size: f64) -> pango::FontDescription {
+    let mut desc = pango::FontDescription::new();
+    desc.set_family("Sans");
+    desc.set_absolute_size(font_size.max(1.0) * pango::SCALE as f64);
+    desc.set_weight(pango::Weight::Bold);
+    desc
+}
+
+fn counter_text_layout(
+    cr: &cairo::Context,
+    center: Point,
+    number: u32,
+    radius: u32,
+) -> (pango::Layout, CounterTextPlacement) {
+    let radius = radius.max(4) as f64;
+    let safe_extent = radius * 2.0 * COUNTER_TEXT_SAFE_DIAMETER_RATIO;
+    let layout = unsafe { create_pango_cairo_layout(cr) };
+    layout.set_text(&number.to_string());
+
+    let mut font_size = radius;
+    for _ in 0..2 {
+        layout.set_font_description(Some(&counter_font_description(font_size)));
+        let (ink, _) = layout.pixel_extents();
+        let width = ink.width().max(1) as f64;
+        let height = ink.height().max(1) as f64;
+        let scale = (safe_extent / width).min(safe_extent / height).min(1.0);
+        if scale >= 0.999 {
+            break;
+        }
+        font_size = (font_size * scale).max(1.0);
+    }
+
+    layout.set_font_description(Some(&counter_font_description(font_size)));
+    let (ink, _) = layout.pixel_extents();
+    let ink_x = ink.x() as f64;
+    let ink_y = ink.y() as f64;
+    let ink_width = ink.width().max(0) as f64;
+    let ink_height = ink.height().max(0) as f64;
+    let origin_x = center.x as f64 - ink_x - ink_width / 2.0;
+    let origin_y = center.y as f64 - ink_y - ink_height / 2.0;
+
+    (
+        layout,
+        CounterTextPlacement {
+            #[cfg(test)]
+            font_size,
+            origin_x,
+            origin_y,
+            #[cfg(test)]
+            ink_x,
+            #[cfg(test)]
+            ink_y,
+            #[cfg(test)]
+            ink_width,
+            #[cfg(test)]
+            ink_height,
+        },
+    )
+}
+
+/// Draws a numbered counter badge with text sized from the badge radius. The
+/// measured glyphs shrink only when needed to stay inside the circular badge.
+pub fn draw_counter_cairo(
+    cr: &cairo::Context,
+    center: Point,
+    number: u32,
+    color: Color,
+    radius: u32,
+) {
+    let radius = radius.max(4) as f64;
+    let _ = cr.save();
+    cr.set_source_rgba(
+        color.r as f64 / 255.0,
+        color.g as f64 / 255.0,
+        color.b as f64 / 255.0,
+        color.a as f64 / 255.0,
+    );
+    cr.arc(center.x as f64, center.y as f64, radius, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
+
+    cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+    let (layout, placement) = counter_text_layout(cr, center, number, radius as u32);
+    cr.move_to(placement.origin_x, placement.origin_y);
+    unsafe {
+        pango_cairo_show_layout(cr.to_glib_none().0, layout.to_glib_none().0);
+    }
+    let _ = cr.restore();
 }
 
 pub fn draw_text_cairo(cr: &cairo::Context, origin: Point, text: &str, style: &TextStyle) {
@@ -912,25 +1043,33 @@ fn pango_font_description(style: &TextStyle) -> pango::FontDescription {
 }
 
 fn draw_text(image: &mut RgbaImage, origin: Point, text: &str, style: &TextStyle) {
-    let width = image.width() as i32;
-    let height = image.height() as i32;
-    if width <= 0 || height <= 0 || text.is_empty() {
+    if text.is_empty() {
         return;
     }
 
+    let _ = draw_cairo_overlay(image, |cr| draw_text_cairo(cr, origin, text, style));
+}
+
+fn draw_cairo_overlay(image: &mut RgbaImage, draw: impl FnOnce(&cairo::Context)) -> bool {
+    let width = image.width() as i32;
+    let height = image.height() as i32;
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+
     let Ok(mut surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height) else {
-        return;
+        return false;
     };
     {
         let Ok(cr) = cairo::Context::new(&surface) else {
-            return;
+            return false;
         };
-        draw_text_cairo(&cr, origin, text, style);
+        draw(&cr);
     }
     surface.flush();
     let stride = surface.stride() as usize;
     let Ok(data) = surface.data() else {
-        return;
+        return false;
     };
 
     for y in 0..image.height() {
@@ -955,6 +1094,7 @@ fn draw_text(image: &mut RgbaImage, origin: Point, text: &str, style: &TextStyle
             blend_pixel(pixel, source);
         }
     }
+    true
 }
 
 fn draw_bitmap_text(
@@ -1227,10 +1367,30 @@ mod tests {
 
     use super::{
         ExportFormat, RenderUpdateKind, arrow_head_geometry, arrow_shape_geometry,
-        arrow_visual_stroke_width, encode_image_bytes, encode_png_bytes, incremental_render_plan,
+        arrow_visual_stroke_width, counter_text_layout, draw_counter_bitmap_fallback,
+        draw_counter_cairo, encode_image_bytes, encode_png_bytes, incremental_render_plan,
         render_document, render_document_from_rgba, render_effect_region, transcode_png_bytes,
         update_rendered_image,
     };
+
+    fn render_counter_for_test(number: u32, radius: u32) -> RgbaImage {
+        let size = radius.saturating_mul(2).saturating_add(24);
+        let center = size as f32 / 2.0;
+        let base = DynamicImage::new_rgba8(size, size);
+        render_document(
+            &base,
+            &[Annotation::new(AnnotationData::Counter {
+                center: Point::new(center, center),
+                number,
+                color: Color::rgba(232, 62, 38, 255),
+                radius,
+            })],
+        )
+    }
+
+    fn is_counter_text_pixel(pixel: &Rgba<u8>) -> bool {
+        pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220 && pixel[3] > 0
+    }
 
     #[test]
     fn export_renders_shapes() {
@@ -1284,6 +1444,131 @@ mod tests {
                 .pixels()
                 .any(|pixel| pixel[0] > 0 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] > 0)
         );
+    }
+
+    #[test]
+    fn counter_text_layout_grows_with_radius() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 128, 128)
+            .expect("counter layout surface");
+        let cr = cairo::Context::new(&surface).expect("counter layout context");
+
+        let (_, small) = counter_text_layout(&cr, Point::new(32.0, 32.0), 8, 8);
+        let (_, large) = counter_text_layout(&cr, Point::new(72.0, 72.0), 8, 24);
+
+        assert!(large.font_size > small.font_size);
+        assert!(large.ink_width > small.ink_width);
+        assert!(large.ink_height > small.ink_height);
+    }
+
+    #[test]
+    fn counter_text_layout_shrinks_multidigit_numbers_to_the_safe_area() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 128, 128)
+            .expect("counter layout surface");
+        let cr = cairo::Context::new(&surface).expect("counter layout context");
+        let radius = 24;
+
+        let (_, single) = counter_text_layout(&cr, Point::new(64.0, 64.0), 8, radius);
+        let (_, triple) = counter_text_layout(&cr, Point::new(64.0, 64.0), 108, radius);
+
+        let safe_extent = radius as f64 * 1.5;
+        assert!(triple.font_size < single.font_size);
+        assert!(triple.ink_width <= safe_extent + 1.0);
+        assert!(triple.ink_height <= safe_extent + 1.0);
+    }
+
+    #[test]
+    fn counter_text_layout_centers_the_measured_ink_bounds() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 128, 128)
+            .expect("counter layout surface");
+        let cr = cairo::Context::new(&surface).expect("counter layout context");
+        let center = Point::new(64.0, 64.0);
+
+        let (_, placement) = counter_text_layout(&cr, center, 12, 24);
+
+        let ink_center_x = placement.origin_x + placement.ink_x + placement.ink_width / 2.0;
+        let ink_center_y = placement.origin_y + placement.ink_y + placement.ink_height / 2.0;
+        assert!((ink_center_x - center.x as f64).abs() <= 0.5);
+        assert!((ink_center_y - center.y as f64).abs() <= 0.5);
+    }
+
+    #[test]
+    fn cairo_counter_renderer_paints_the_badge_and_number() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 96, 96)
+            .expect("counter render surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("counter render context");
+            draw_counter_cairo(&cr, Point::new(48.0, 48.0), 12, Color::rgba(232, 62, 38, 255), 24);
+        }
+        surface.flush();
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("counter render pixels");
+
+        let center = 48usize * stride + 48usize * 4;
+        assert!(data[center + 2] > 180, "badge center should contain red");
+        assert!(
+            data.chunks_exact(4).any(|pixel| {
+                pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220 && pixel[3] > 220
+            })
+        );
+    }
+
+    #[test]
+    fn exported_counter_text_grows_with_the_badge_radius() {
+        let small = render_counter_for_test(8, 12);
+        let large = render_counter_for_test(8, 30);
+
+        let small_text_pixels = small.pixels().filter(|pixel| is_counter_text_pixel(pixel)).count();
+        let large_text_pixels = large.pixels().filter(|pixel| is_counter_text_pixel(pixel)).count();
+
+        assert!(
+            large_text_pixels > small_text_pixels,
+            "large counter text should cover more pixels ({large_text_pixels} <= {small_text_pixels})"
+        );
+    }
+
+    #[test]
+    fn exported_multidigit_counter_text_stays_in_the_safe_area() {
+        let radius = 8;
+        let rendered = render_counter_for_test(108, radius);
+        let text_pixels = rendered
+            .enumerate_pixels()
+            .filter(|(_, _, pixel)| is_counter_text_pixel(pixel))
+            .map(|(x, y, _)| (x, y))
+            .collect::<Vec<_>>();
+        assert!(!text_pixels.is_empty());
+
+        let min_x = text_pixels.iter().map(|(x, _)| *x).min().unwrap_or(0);
+        let max_x = text_pixels.iter().map(|(x, _)| *x).max().unwrap_or(0);
+        let min_y = text_pixels.iter().map(|(_, y)| *y).min().unwrap_or(0);
+        let max_y = text_pixels.iter().map(|(_, y)| *y).max().unwrap_or(0);
+        let safe_extent = (radius as f64 * 1.5).ceil() as u32;
+
+        assert!(max_x - min_x < safe_extent);
+        assert!(max_y - min_y < safe_extent);
+    }
+
+    #[test]
+    fn bitmap_counter_fallback_scales_the_number_with_the_radius() {
+        let mut small = RgbaImage::new(64, 64);
+        let mut large = RgbaImage::new(96, 96);
+        draw_counter_bitmap_fallback(
+            &mut small,
+            Point::new(32.0, 32.0),
+            8,
+            Color::rgba(232, 62, 38, 255),
+            12,
+        );
+        draw_counter_bitmap_fallback(
+            &mut large,
+            Point::new(48.0, 48.0),
+            8,
+            Color::rgba(232, 62, 38, 255),
+            30,
+        );
+
+        let small_text_pixels = small.pixels().filter(|pixel| is_counter_text_pixel(pixel)).count();
+        let large_text_pixels = large.pixels().filter(|pixel| is_counter_text_pixel(pixel)).count();
+        assert!(large_text_pixels > small_text_pixels);
     }
 
     #[test]

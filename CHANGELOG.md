@@ -21,8 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly while the gloss is a canvas-only decoration.
 - Selecting an annotation no longer draws a selection box or handles; selection
   stays functional (move, delete, recolour) and sizing moves to the sidebar.
-- The number/counter badge is resizable from the sidebar size control (and new
-  badges use the current size).
+- The number/counter size control now previews the complete badge, scales both
+  the outer circle and its number, and auto-fits multi-digit values; changing
+  the size updates the selected badge as well as newly created badges.
 - The editor canvas now shows the real export result for every tool: committed
   annotations are painted from the rendered document, so Mosaic, Blur, Counter,
   and Marker look exactly like the saved image (WYSIWYG).

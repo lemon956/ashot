@@ -13,8 +13,8 @@ pub use document::{
     counter_radius_for_size, marker_highlight_color, marker_visual_stroke_width,
 };
 pub use export::{
-    ExportFormat, default_export_format, default_jpeg_quality, draw_text_cairo, encode_image_bytes,
-    render_document, save_document_png, transcode_png_bytes,
+    ExportFormat, default_export_format, default_jpeg_quality, draw_counter_cairo, draw_text_cairo,
+    encode_image_bytes, render_document, save_document_png, transcode_png_bytes,
 };
 pub use filename::{deduplicated_path, render_filename};
 pub use history::EditorHistory;

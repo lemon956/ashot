@@ -18,9 +18,9 @@ use ashot_core::{
     Annotation, AnnotationData, AppConfig, AppearanceMode, Color, DefaultTool, Document,
     EditorHistory, ExportFormat, LinuxDistroFamily, MARKER_HIGHLIGHT_ALPHA, OcrBackend, Point,
     Rect, TextStyle, TextWeight, counter_radius_for_size, default_ocr_languages,
-    detect_linux_distro_family, finalize_capture_with_config, language_install_command,
-    language_package_for_distro, marker_highlight_color, marker_visual_stroke_width,
-    render_filename, search_ocr_languages,
+    detect_linux_distro_family, draw_counter_cairo, finalize_capture_with_config,
+    language_install_command, language_package_for_distro, marker_highlight_color,
+    marker_visual_stroke_width, render_filename, search_ocr_languages,
 };
 use ashot_ipc::{
     APP_ID, CaptureMode, CaptureOutcome, CommandOutcome, DBUS_NAME, DBUS_PATH, OutcomeKind,
@@ -71,7 +71,7 @@ const COLOR_MEMORY_SWATCH_SIZE: i32 = 18;
 const COLOR_VALUE_BUTTON_WIDTH: i32 = 82;
 const COLOR_VALUE_BUTTON_HEIGHT: i32 = 30;
 const STROKE_PREVIEW_WIDTH: i32 = 104;
-const STROKE_PREVIEW_HEIGHT: i32 = 20;
+const STROKE_PREVIEW_HEIGHT: i32 = 28;
 const STROKE_MENU_BUTTON_WIDTH: i32 = 58;
 const STROKE_MENU_BUTTON_HEIGHT: i32 = 32;
 const EDITOR_DEFAULT_WIDTH: i32 = 1280;
@@ -2274,8 +2274,10 @@ fn present_editor(
     left_panel.append(&color_picker);
     info!("present_editor color section added");
 
-    left_panel.append(&section_title("Stroke / Effect"));
-    let stroke_menu = stroke_width_dropdown(
+    let stroke_title = section_title("Stroke / Effect");
+    left_panel.append(&stroke_title);
+    let (stroke_menu, refresh_stroke_control) = stroke_width_dropdown(
+        stroke_title,
         active_stroke.clone(),
         active_color.clone(),
         stroke_previews.clone(),
@@ -2327,12 +2329,14 @@ fn present_editor(
     let refresh_tool_controls: Rc<dyn Fn(DefaultTool)> = {
         let stroke_menu = stroke_menu.clone();
         let text_controls = text_controls.clone();
+        let refresh_stroke_control = refresh_stroke_control.clone();
         Rc::new(move |tool: DefaultTool| {
             for control in &color_setting_controls {
                 control.set_sensitive(tool_uses_color(tool));
             }
             stroke_menu.set_sensitive(tool_uses_size(tool));
             text_controls.set_sensitive(tool_uses_text(tool));
+            refresh_stroke_control();
         })
     };
     if let Ok(document) = document.try_borrow() {
@@ -2504,6 +2508,7 @@ fn present_editor(
     let text_entry_for_click = text_entry.clone();
     let active_text_edit_for_click = active_text_edit.clone();
     let queue_render_cache_for_click = queue_render_cache.clone();
+    let tool_ui_refresh_for_click = tool_ui_refresh.clone();
     click.connect_pressed(move |_, _, x, y| {
         let point = scaled_canvas_point(x, y, scale_for_click.get());
         let Ok(document) = doc_for_click.try_borrow() else {
@@ -2575,6 +2580,9 @@ fn present_editor(
                 update_history_action_buttons(&history_for_click, &undo_for_click, &redo_for_click);
                 queue_render_cache_for_click();
                 canvas_for_click.queue_draw();
+                if let Some(refresh) = tool_ui_refresh_for_click.borrow().as_ref() {
+                    refresh(DefaultTool::Counter);
+                }
             }
             return;
         }
@@ -2589,6 +2597,9 @@ fn present_editor(
                 .ok()
                 .and_then(|mut document| document.select_at(point))
                 .is_some();
+            if let Some(refresh) = tool_ui_refresh_for_click.borrow().as_ref() {
+                refresh(active_tool);
+            }
             canvas_for_click.queue_draw();
             if selected && let Ok(mut draft) = draft_for_click.try_borrow_mut() {
                 *draft = None;
@@ -2700,6 +2711,7 @@ fn present_editor(
     let scale_for_drag = image_scale.clone();
     let undo_for_drag = undo.clone();
     let redo_for_drag = redo.clone();
+    let tool_ui_refresh_for_drag = tool_ui_refresh.clone();
     drag.connect_drag_begin(move |_, x, y| {
         let point = scaled_canvas_point(x, y, scale_for_drag.get());
         let Some((annotations, tool)) = ({
@@ -2737,6 +2749,9 @@ fn present_editor(
                 .ok()
                 .and_then(|mut document| document.select_at(point))
                 .is_some();
+            if let Some(refresh) = tool_ui_refresh_for_drag.borrow().as_ref() {
+                refresh(tool);
+            }
 
             if selected {
                 if let Ok(mut history) = history_for_drag.try_borrow_mut() {
@@ -2897,6 +2912,7 @@ fn present_editor(
     let undo_for_undo = undo.clone();
     let redo_for_undo = redo.clone();
     let queue_render_cache_for_undo = queue_render_cache.clone();
+    let tool_ui_refresh_for_undo = tool_ui_refresh.clone();
     undo.connect_clicked(move |_| {
         let Some(current) = annotation_snapshot_for_draw(&doc_for_undo) else {
             return;
@@ -2904,9 +2920,16 @@ fn present_editor(
         let previous =
             history_for_undo.try_borrow_mut().ok().and_then(|mut history| history.undo(&current));
         if let Some(previous) = previous {
+            let mut active_tool = None;
             if let Ok(mut document) = doc_for_undo.try_borrow_mut() {
                 document.annotations = previous;
+                active_tool = Some(document.active_tool);
                 canvas_for_undo.queue_draw();
+            }
+            if let Some(tool) = active_tool
+                && let Some(refresh) = tool_ui_refresh_for_undo.borrow().as_ref()
+            {
+                refresh(tool);
             }
             queue_render_cache_for_undo();
             update_history_action_buttons(&history_for_undo, &undo_for_undo, &redo_for_undo);
@@ -2919,6 +2942,7 @@ fn present_editor(
     let undo_for_redo = undo.clone();
     let redo_for_redo = redo.clone();
     let queue_render_cache_for_redo = queue_render_cache.clone();
+    let tool_ui_refresh_for_redo = tool_ui_refresh.clone();
     redo.connect_clicked(move |_| {
         let Some(current) = annotation_snapshot_for_draw(&doc_for_redo) else {
             return;
@@ -2926,9 +2950,16 @@ fn present_editor(
         let next =
             history_for_redo.try_borrow_mut().ok().and_then(|mut history| history.redo(&current));
         if let Some(next) = next {
+            let mut active_tool = None;
             if let Ok(mut document) = doc_for_redo.try_borrow_mut() {
                 document.annotations = next;
+                active_tool = Some(document.active_tool);
                 canvas_for_redo.queue_draw();
+            }
+            if let Some(tool) = active_tool
+                && let Some(refresh) = tool_ui_refresh_for_redo.borrow().as_ref()
+            {
+                refresh(tool);
             }
             queue_render_cache_for_redo();
             update_history_action_buttons(&history_for_redo, &undo_for_redo, &redo_for_redo);
@@ -2975,6 +3006,7 @@ fn present_editor(
     let window_for_keys = window.downgrade();
     let active_text_edit_for_keys = active_text_edit.clone();
     let queue_render_cache_for_keys = queue_render_cache.clone();
+    let tool_ui_refresh_for_keys = tool_ui_refresh.clone();
     key_controller.connect_key_pressed(move |_, key, _, modifiers| {
         // While editing text, let every key reach the entry untouched.
         if active_text_edit_for_keys.try_borrow().is_ok_and(|edit| edit.is_some()) {
@@ -3040,15 +3072,18 @@ fn present_editor(
         // Esc clears the current selection, or closes the editor when nothing is
         // selected.
         if key == gtk::gdk::Key::Escape {
-            let cleared = doc_for_keys
+            let (cleared, active_tool) = doc_for_keys
                 .try_borrow_mut()
                 .map(|mut document| {
                     let had_selection = document.selected.is_some();
                     document.selected = None;
-                    had_selection
+                    (had_selection, document.active_tool)
                 })
-                .unwrap_or(false);
+                .unwrap_or((false, DefaultTool::Select));
             if cleared {
+                if let Some(refresh) = tool_ui_refresh_for_keys.borrow().as_ref() {
+                    refresh(active_tool);
+                }
                 canvas_for_keys.queue_draw();
             } else if let Some(window) = window_for_keys.upgrade() {
                 window.close();
@@ -3057,7 +3092,7 @@ fn present_editor(
         }
 
         let nudge = if shift { 10.0 } else { 1.0 };
-        let changed = if let Ok(mut document) = doc_for_keys.try_borrow_mut() {
+        let (changed, active_tool) = if let Ok(mut document) = doc_for_keys.try_borrow_mut() {
             let before = document.annotations.clone();
             let changed = match key {
                 gtk::gdk::Key::Delete | gtk::gdk::Key::BackSpace => {
@@ -3075,12 +3110,15 @@ fn present_editor(
             if changed && let Ok(mut history) = history_for_keys.try_borrow_mut() {
                 history.snapshot(&before);
             }
-            changed
+            (changed, document.active_tool)
         } else {
-            false
+            (false, DefaultTool::Select)
         };
 
         if changed {
+            if let Some(refresh) = tool_ui_refresh_for_keys.borrow().as_ref() {
+                refresh(active_tool);
+            }
             update_history_action_buttons(&history_for_keys, &undo_for_keys, &redo_for_keys);
             queue_render_cache_for_keys();
             canvas_for_keys.queue_draw();
@@ -5310,6 +5348,59 @@ fn editor_stroke_widths() -> [u32; 16] {
     [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 }
 
+fn selected_annotation_is_counter(document: &Document) -> bool {
+    let Some(selected) = document.selected else {
+        return false;
+    };
+    document
+        .annotations
+        .iter()
+        .find(|annotation| annotation.id == selected)
+        .is_some_and(|annotation| matches!(annotation.data, AnnotationData::Counter { .. }))
+}
+
+fn counter_size_context(document: &Document) -> bool {
+    document.active_tool == DefaultTool::Counter
+        || (document.active_tool == DefaultTool::Select && selected_annotation_is_counter(document))
+}
+
+fn apply_size_to_selected_annotation(
+    document: &mut Document,
+    history: &mut EditorHistory,
+    size: u32,
+) -> bool {
+    let should_apply = match document.active_tool {
+        DefaultTool::Select => document.selected.is_some(),
+        DefaultTool::Counter => selected_annotation_is_counter(document),
+        _ => false,
+    };
+    if !should_apply {
+        return false;
+    }
+
+    let before = document.annotations.clone();
+    if !document.apply_stroke_to_selected(size) {
+        return false;
+    }
+    history.snapshot(&before);
+    true
+}
+
+fn stroke_control_title(counter_context: bool) -> &'static str {
+    if counter_context { "Number Size" } else { "Stroke / Effect" }
+}
+
+fn stroke_control_value_label(size: u32, counter_context: bool) -> String {
+    let value =
+        if counter_context { counter_radius_for_size(size).saturating_mul(2) } else { size };
+    format!("{value}px")
+}
+
+fn counter_preview_radius(size: u32) -> f64 {
+    let radius = counter_radius_for_size(size.clamp(1, 16)) as f64;
+    5.0 + (radius - 8.0) * (7.0 / 40.0)
+}
+
 fn selected_color_preview(active_color: Rc<Cell<Color>>) -> DrawingArea {
     let area = DrawingArea::new();
     area.set_content_width(34);
@@ -6889,6 +6980,7 @@ fn text_size_selector(
 fn current_stroke_preview(
     active_color: Rc<Cell<Color>>,
     active_stroke: Rc<Cell<u32>>,
+    document: Rc<RefCell<Document>>,
     width: i32,
     height: i32,
 ) -> DrawingArea {
@@ -6897,6 +6989,18 @@ fn current_stroke_preview(
     area.set_content_height(height);
     area.set_draw_func(move |_, cr, area_width, area_height| {
         let stroke_width = active_stroke.get();
+        let counter_context =
+            document.try_borrow().is_ok_and(|document| counter_size_context(&document));
+        if counter_context {
+            draw_counter_cairo(
+                cr,
+                Point::new(area_width as f32 / 2.0, area_height as f32 / 2.0),
+                8,
+                active_color.get(),
+                counter_preview_radius(stroke_width).round() as u32,
+            );
+            return;
+        }
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
         cr.set_line_width(stroke_width as f64 + 1.4);
         cr.set_line_cap(gtk::cairo::LineCap::Round);
@@ -6914,11 +7018,27 @@ fn current_stroke_preview(
     area
 }
 
-fn fixed_stroke_preview(width: u32, active_color: Rc<Cell<Color>>) -> DrawingArea {
+fn fixed_stroke_preview(
+    width: u32,
+    active_color: Rc<Cell<Color>>,
+    document: Rc<RefCell<Document>>,
+) -> DrawingArea {
     let area = DrawingArea::new();
     area.set_content_width(74);
     area.set_content_height(STROKE_PREVIEW_HEIGHT);
     area.set_draw_func(move |_, cr, area_width, area_height| {
+        let counter_context =
+            document.try_borrow().is_ok_and(|document| counter_size_context(&document));
+        if counter_context {
+            draw_counter_cairo(
+                cr,
+                Point::new(area_width as f32 / 2.0, area_height as f32 / 2.0),
+                8,
+                active_color.get(),
+                counter_preview_radius(width).round() as u32,
+            );
+            return;
+        }
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
         cr.set_line_width(width as f64 + 1.4);
         cr.set_line_cap(gtk::cairo::LineCap::Round);
@@ -6938,6 +7058,7 @@ fn fixed_stroke_preview(width: u32, active_color: Rc<Cell<Color>>) -> DrawingAre
 
 #[allow(clippy::too_many_arguments)]
 fn stroke_width_dropdown(
+    section_title: Label,
     active_stroke: Rc<Cell<u32>>,
     active_color: Rc<Cell<Color>>,
     stroke_previews: Rc<RefCell<Vec<DrawingArea>>>,
@@ -6949,12 +7070,13 @@ fn stroke_width_dropdown(
     state: Arc<ServiceState>,
     refresh_status: StatusCallback,
     queue_render_cache: Rc<dyn Fn()>,
-) -> GtkBox {
+) -> (GtkBox, Rc<dyn Fn()>) {
     let container = GtkBox::new(Orientation::Horizontal, 8);
     container.add_css_class("ashot-stroke-control");
     let current = current_stroke_preview(
         active_color.clone(),
         active_stroke.clone(),
+        document.clone(),
         STROKE_PREVIEW_WIDTH,
         STROKE_PREVIEW_HEIGHT,
     );
@@ -6962,7 +7084,6 @@ fn stroke_width_dropdown(
     stroke_previews.borrow_mut().push(current.clone());
 
     let menu_button = MenuButton::new();
-    menu_button.set_label(&format!("{}px", active_stroke.get()));
     menu_button.set_tooltip_text(Some("Stroke width / effect strength"));
     menu_button.set_size_request(STROKE_MENU_BUTTON_WIDTH, STROKE_MENU_BUTTON_HEIGHT);
     menu_button.add_css_class("ashot-compact-menu");
@@ -6975,12 +7096,46 @@ fn stroke_width_dropdown(
     list.set_margin_start(6);
     list.set_margin_end(6);
 
+    let value_labels = Rc::new(RefCell::new(Vec::<(u32, Label)>::new()));
+    let refresh_display: Rc<dyn Fn()> = {
+        let section_title = section_title.clone();
+        let active_stroke = active_stroke.clone();
+        let document = document.clone();
+        let menu_button = menu_button.clone();
+        let value_labels = value_labels.clone();
+        let stroke_previews = stroke_previews.clone();
+        Rc::new(move || {
+            let counter_context =
+                document.try_borrow().is_ok_and(|document| counter_size_context(&document));
+            section_title.set_label(stroke_control_title(counter_context));
+            menu_button
+                .set_label(&stroke_control_value_label(active_stroke.get(), counter_context));
+            menu_button.set_tooltip_text(Some(if counter_context {
+                "Number badge diameter"
+            } else {
+                "Stroke width / effect strength"
+            }));
+            if let Ok(value_labels) = value_labels.try_borrow() {
+                for (width, label) in value_labels.iter() {
+                    label.set_text(&stroke_control_value_label(*width, counter_context));
+                }
+            }
+            if let Ok(stroke_previews) = stroke_previews.try_borrow() {
+                for preview in stroke_previews.iter() {
+                    preview.queue_draw();
+                }
+            }
+        })
+    };
+
     for width in editor_stroke_widths() {
-        let preview = fixed_stroke_preview(width, active_color.clone());
+        let preview = fixed_stroke_preview(width, active_color.clone(), document.clone());
         stroke_previews.borrow_mut().push(preview.clone());
         let row = GtkBox::new(Orientation::Horizontal, 8);
         row.append(&preview);
-        row.append(&Label::new(Some(&format!("{width}px"))));
+        let value_label = Label::new(None);
+        row.append(&value_label);
+        value_labels.borrow_mut().push((width, value_label));
 
         let button = Button::new();
         button.set_child(Some(&row));
@@ -6990,7 +7145,6 @@ fn stroke_width_dropdown(
         button.set_hexpand(true);
 
         let active_stroke_for_click = active_stroke.clone();
-        let stroke_previews_for_click = stroke_previews.clone();
         let menu_button_for_click = menu_button.clone();
         let document_for_click = document.clone();
         let history_for_click = history.clone();
@@ -7000,34 +7154,20 @@ fn stroke_width_dropdown(
         let state_for_click = state.clone();
         let refresh_status_for_click = refresh_status.clone();
         let queue_render_cache_for_click = queue_render_cache.clone();
+        let refresh_display_for_click = refresh_display.clone();
         button.connect_clicked(move |_| {
             active_stroke_for_click.set(width);
             persist_config_change(&state_for_click, |config| {
                 config.default_stroke_width = width;
             });
-            let style_changed = if let Ok(mut document) = document_for_click.try_borrow_mut() {
-                if document.active_tool == DefaultTool::Select && document.selected.is_some() {
-                    let before = document.annotations.clone();
-                    if document.apply_stroke_to_selected(width) {
-                        if let Ok(mut history) = history_for_click.try_borrow_mut() {
-                            history.snapshot(&before);
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
+            let style_changed = if let (Ok(mut document), Ok(mut history)) =
+                (document_for_click.try_borrow_mut(), history_for_click.try_borrow_mut())
+            {
+                apply_size_to_selected_annotation(&mut document, &mut history, width)
             } else {
                 false
             };
-            menu_button_for_click.set_label(&format!("{width}px"));
-            if let Ok(stroke_previews) = stroke_previews_for_click.try_borrow() {
-                for preview in stroke_previews.iter() {
-                    preview.queue_draw();
-                }
-            }
+            refresh_display_for_click();
             if style_changed {
                 update_history_action_buttons(&history_for_click, &undo_for_click, &redo_for_click);
                 queue_render_cache_for_click();
@@ -7043,7 +7183,8 @@ fn stroke_width_dropdown(
     menu_button.set_popover(Some(&popover));
     container.append(&current);
     container.append(&menu_button);
-    container
+    refresh_display();
+    (container, refresh_display)
 }
 
 fn update_tool_button_selection(
@@ -7773,22 +7914,7 @@ fn draw_annotation(cr: &gtk::cairo::Context, annotation: &Annotation, marker_ani
         | AnnotationData::MosaicBrush { .. }
         | AnnotationData::Blur { .. } => {}
         AnnotationData::Counter { center, number, color, radius } => {
-            set_cairo_color(cr, *color);
-            cr.arc(center.x as f64, center.y as f64, *radius as f64, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-            cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-            cr.select_font_face(
-                "Sans",
-                gtk::cairo::FontSlant::Normal,
-                gtk::cairo::FontWeight::Bold,
-            );
-            cr.set_font_size((*radius as f64).max(10.0));
-            let text = number.to_string();
-            cr.move_to(
-                center.x as f64 - (*radius as f64 * 0.35),
-                center.y as f64 + (*radius as f64 * 0.35),
-            );
-            let _ = cr.show_text(&text);
+            draw_counter_cairo(cr, *center, *number, *color, *radius);
         }
         AnnotationData::FilledBox { rect, color } => {
             set_cairo_color(cr, *color);
@@ -8734,38 +8860,40 @@ mod tests {
         TOOL_ICON_CANVAS_SIZE, add_favorite_color, annotation_keeps_selection_after_creation,
         annotation_snapshot_for_draw, app_startup_behavior, appearance_color_scheme,
         appearance_mode_from_index, appearance_mode_index, appearance_mode_labels,
-        apply_export_extension, arrow_head_geometry, arrow_head_points, arrow_shape_geometry,
-        arrow_visual_stroke_width, blur_radius_for_stroke, capture_should_use_fresh_anchor,
-        clamp_magnifier_zoom, clamp_text_size, crop_image_region, cursor_name_for_surface_edge,
-        draft_preview_for_draw, draft_tool_can_draw, editor_adjustment_value_after_scroll,
-        editor_base_surface, editor_color_palette, editor_cursor_for_tool,
-        editor_cursor_kind_for_tool, editor_favorite_palette, editor_initial_scale,
-        editor_initial_size, editor_scroll_action, editor_status_text, editor_stroke_widths,
-        editor_tool_layout, editor_view_size, editor_zoom_anchor_adjustment_value,
-        editor_zoom_from_scroll, extract_ocr_install_command, eyedropper_magnifier_point,
-        filter_font_families, filter_ocr_symbols, fit_scale, font_family_preview_markup,
-        font_family_row_content_halign, font_family_row_fixed_height, font_family_row_text_xalign,
-        format_magnifier_zoom, hsl_to_color, hsv_to_color, image_color_at, magnifier_geometry,
-        magnifier_size_for_zoom, mosaic_brush_stroke_width, mosaic_pixel_size_for_stroke,
-        moving_delta_and_update, next_pin_scale_save_generation, normalized_save_filename,
-        ocr_language_label, ocr_result_body_text, ocr_result_primary_action, ocr_result_title,
-        ocr_space_curl_args, ocr_space_language_arg, output_action_menu_items,
-        output_action_primary_label, parse_hex_color, parse_ocr_space_response, pin_click_action,
-        pin_click_controller_button, pin_context_menu_labels, pin_context_popover_rect,
-        pin_dimension_label, pin_display_size, pin_editor_should_close_after_success,
-        pin_initial_scale, pin_initial_scale_with_saved, pin_picture_can_target, pin_picture_size,
-        pin_scale_save_generation_is_current, pin_should_represent_before_action, pin_viewer_arg,
-        pin_viewer_launch_command, pin_viewer_launcher_check_command, pin_window_policy,
-        pin_window_size, pin_window_size_for_scale, pin_window_tag, pin_zoom_from_scroll,
-        pin_zoom_geometry, push_recent_color, remove_favorite_color, render_document_png_bytes,
-        rgb_to_hsl, rgb_to_hsv, rgba_color_at, save_editor_document_to_dir_with_filename,
-        scaled_canvas_point, set_active_text_edit, set_editor_image_source, startup_mode_from_args,
-        suggested_save_filename_at, take_active_text_edit, tesseract_command_args,
-        tesseract_command_invocation, text_controls_width, text_font_button_width,
-        text_for_annotation, text_size_button_width, text_size_options, text_size_wheel_options,
-        tool_can_select_existing, tool_for_digit, tool_icon_label, tool_icon_stroke_width,
-        tool_picks_canvas_color, tool_uses_color, tool_uses_size, tool_uses_text,
-        update_ocr_language_selection,
+        apply_export_extension, apply_size_to_selected_annotation, arrow_head_geometry,
+        arrow_head_points, arrow_shape_geometry, arrow_visual_stroke_width, blur_radius_for_stroke,
+        capture_should_use_fresh_anchor, clamp_magnifier_zoom, clamp_text_size,
+        counter_preview_radius, counter_size_context, crop_image_region,
+        cursor_name_for_surface_edge, draft_preview_for_draw, draft_tool_can_draw,
+        editor_adjustment_value_after_scroll, editor_base_surface, editor_color_palette,
+        editor_cursor_for_tool, editor_cursor_kind_for_tool, editor_favorite_palette,
+        editor_initial_scale, editor_initial_size, editor_scroll_action, editor_status_text,
+        editor_stroke_widths, editor_tool_layout, editor_view_size,
+        editor_zoom_anchor_adjustment_value, editor_zoom_from_scroll, extract_ocr_install_command,
+        eyedropper_magnifier_point, filter_font_families, filter_ocr_symbols, fit_scale,
+        font_family_preview_markup, font_family_row_content_halign, font_family_row_fixed_height,
+        font_family_row_text_xalign, format_magnifier_zoom, hsl_to_color, hsv_to_color,
+        image_color_at, magnifier_geometry, magnifier_size_for_zoom, mosaic_brush_stroke_width,
+        mosaic_pixel_size_for_stroke, moving_delta_and_update, next_pin_scale_save_generation,
+        normalized_save_filename, ocr_language_label, ocr_result_body_text,
+        ocr_result_primary_action, ocr_result_title, ocr_space_curl_args, ocr_space_language_arg,
+        output_action_menu_items, output_action_primary_label, parse_hex_color,
+        parse_ocr_space_response, pin_click_action, pin_click_controller_button,
+        pin_context_menu_labels, pin_context_popover_rect, pin_dimension_label, pin_display_size,
+        pin_editor_should_close_after_success, pin_initial_scale, pin_initial_scale_with_saved,
+        pin_picture_can_target, pin_picture_size, pin_scale_save_generation_is_current,
+        pin_should_represent_before_action, pin_viewer_arg, pin_viewer_launch_command,
+        pin_viewer_launcher_check_command, pin_window_policy, pin_window_size,
+        pin_window_size_for_scale, pin_window_tag, pin_zoom_from_scroll, pin_zoom_geometry,
+        push_recent_color, remove_favorite_color, render_document_png_bytes, rgb_to_hsl,
+        rgb_to_hsv, rgba_color_at, save_editor_document_to_dir_with_filename, scaled_canvas_point,
+        set_active_text_edit, set_editor_image_source, startup_mode_from_args,
+        stroke_control_title, stroke_control_value_label, suggested_save_filename_at,
+        take_active_text_edit, tesseract_command_args, tesseract_command_invocation,
+        text_controls_width, text_font_button_width, text_for_annotation, text_size_button_width,
+        text_size_options, text_size_wheel_options, tool_can_select_existing, tool_for_digit,
+        tool_icon_label, tool_icon_stroke_width, tool_picks_canvas_color, tool_uses_color,
+        tool_uses_size, tool_uses_text, update_ocr_language_selection,
     };
 
     use chrono::{Local, TimeZone};
@@ -9067,7 +9195,7 @@ mod tests {
         assert_eq!(COLOR_MEMORY_BUTTON_SIZE, 24);
         assert_eq!(COLOR_MEMORY_SWATCH_SIZE, 18);
         assert_eq!((COLOR_VALUE_BUTTON_WIDTH, COLOR_VALUE_BUTTON_HEIGHT), (82, 30));
-        assert_eq!((STROKE_PREVIEW_WIDTH, STROKE_PREVIEW_HEIGHT), (104, 20));
+        assert_eq!((STROKE_PREVIEW_WIDTH, STROKE_PREVIEW_HEIGHT), (104, 28));
         assert_eq!((STROKE_MENU_BUTTON_WIDTH, STROKE_MENU_BUTTON_HEIGHT), (58, 32));
     }
 
@@ -9697,6 +9825,81 @@ mod tests {
             editor_stroke_widths().as_slice(),
             &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         );
+    }
+
+    #[test]
+    fn counter_size_context_follows_the_counter_tool_or_selected_counter() {
+        let mut document = Document::new(100, 80, DefaultTool::Counter);
+        assert!(counter_size_context(&document));
+
+        document.active_tool = DefaultTool::Select;
+        assert!(!counter_size_context(&document));
+
+        document.add_annotation(Annotation::new(AnnotationData::Counter {
+            center: Point::new(20.0, 20.0),
+            number: 1,
+            color: Color::rgba(232, 62, 38, 255),
+            radius: 12,
+        }));
+        assert!(counter_size_context(&document));
+
+        document.add_annotation(Annotation::new(AnnotationData::Rectangle {
+            rect: Rect { x: 40.0, y: 20.0, width: 20.0, height: 20.0 },
+            color: Color::rgba(232, 62, 38, 255),
+            stroke_width: 4,
+        }));
+        assert!(!counter_size_context(&document));
+    }
+
+    #[test]
+    fn counter_size_context_labels_show_the_badge_diameter() {
+        assert_eq!(stroke_control_title(false), "Stroke / Effect");
+        assert_eq!(stroke_control_title(true), "Number Size");
+        assert_eq!(stroke_control_value_label(4, false), "4px");
+        assert_eq!(stroke_control_value_label(4, true), "24px");
+    }
+
+    #[test]
+    fn counter_size_previews_cover_the_available_thumbnail_range() {
+        assert_eq!(counter_preview_radius(1), 5.0);
+        assert_eq!(counter_preview_radius(16), 12.0);
+        assert!(counter_preview_radius(8) > counter_preview_radius(4));
+    }
+
+    #[test]
+    fn counter_tool_size_change_updates_the_selected_counter_and_history() {
+        let mut document = Document::new(100, 80, DefaultTool::Counter);
+        document.add_annotation(Annotation::new(AnnotationData::Counter {
+            center: Point::new(20.0, 20.0),
+            number: 1,
+            color: Color::rgba(232, 62, 38, 255),
+            radius: 12,
+        }));
+        let mut history = ashot_core::EditorHistory::new(8);
+
+        assert!(apply_size_to_selected_annotation(&mut document, &mut history, 8));
+        assert!(matches!(document.annotations[0].data, AnnotationData::Counter { radius: 24, .. }));
+
+        let previous = history.undo(&document.annotations).expect("counter size undo snapshot");
+        assert!(matches!(previous[0].data, AnnotationData::Counter { radius: 12, .. }));
+    }
+
+    #[test]
+    fn counter_tool_size_change_does_not_resize_a_non_counter_selection() {
+        let mut document = Document::new(100, 80, DefaultTool::Counter);
+        document.add_annotation(Annotation::new(AnnotationData::Rectangle {
+            rect: Rect { x: 10.0, y: 10.0, width: 30.0, height: 20.0 },
+            color: Color::rgba(232, 62, 38, 255),
+            stroke_width: 4,
+        }));
+        let mut history = ashot_core::EditorHistory::new(8);
+
+        assert!(!apply_size_to_selected_annotation(&mut document, &mut history, 8));
+        assert_eq!(history.undo_count(), 0);
+        assert!(matches!(
+            document.annotations[0].data,
+            AnnotationData::Rectangle { stroke_width: 4, .. }
+        ));
     }
 
     #[test]

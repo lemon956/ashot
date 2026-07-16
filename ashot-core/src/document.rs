@@ -53,11 +53,16 @@ pub fn marker_visual_stroke_width(user_width: u32) -> u32 {
     user_width.max(1).saturating_mul(MARKER_STROKE_MULTIPLIER)
 }
 
-/// Maps the sidebar size value to a counter (numbered badge) radius. Lets the
-/// size control scale the badge over a usable range (size 4 keeps the previous
-/// default radius of 12).
+/// Maps the sidebar size value to a counter (numbered badge) radius. Every
+/// visible size has a distinct radius while size 4 keeps the previous default
+/// radius of 12 and values above it retain the established 3x progression.
 pub fn counter_radius_for_size(size: u32) -> u32 {
-    size.max(1).saturating_mul(3).max(8)
+    match size.max(1) {
+        1 => 8,
+        2 => 9,
+        3 => 10,
+        size => size.saturating_mul(3),
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -656,10 +661,14 @@ mod tests {
 
     #[test]
     fn counter_radius_scales_with_size_and_resizes_via_stroke() {
-        // Size 4 keeps the previous default radius; bigger sizes grow the badge.
+        // Keep every visible size distinct while preserving the old default
+        // (size 4) and the upper end of the 1..=16 range.
         assert_eq!(counter_radius_for_size(4), 12);
         assert_eq!(counter_radius_for_size(1), 8);
+        assert_eq!(counter_radius_for_size(2), 9);
+        assert_eq!(counter_radius_for_size(3), 10);
         assert_eq!(counter_radius_for_size(16), 48);
+        assert_eq!(counter_radius_for_size(17), 51);
 
         let mut counter = Annotation::new(AnnotationData::Counter {
             center: Point::new(20.0, 20.0),
