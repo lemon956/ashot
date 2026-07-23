@@ -21,7 +21,7 @@
   <releases>
     <release version="0.1.0" date="2026-04-30">
       <description>
-        <p>Initial Flatpak package with version metadata.</p>
+        <p>Initial application package with version metadata.</p>
       </description>
     </release>
   </releases>

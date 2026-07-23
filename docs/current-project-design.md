@@ -11,7 +11,7 @@
 - 编辑窗口提供文本、线条、箭头、画笔、矩形、圆形、标记笔、马赛克、模糊、计数器、实心遮挡等本地图片操作。
 - 保存、复制、Pin 等动作由 Rust 应用和 `ashot-core` 渲染器完成。
 
-GNOME Shell 扩展链路已移除；项目不再依赖 Shell 侧覆盖层、Shell DBus 服务或扩展安装脚本。
+截图与编辑链路不依赖 GNOME Shell 扩展；仅 GNOME Wayland 下的可靠置顶功能使用轻量扩展，让带有 `ashot-pin` 标记的窗口保持在其他窗口之上。
 
 ## 2. 模块组成
 
@@ -22,7 +22,8 @@ GNOME Shell 扩展链路已移除；项目不再依赖 Shell 侧覆盖层、Shel
 | `ashot-capture` | Portal 优先的系统截图封装 |
 | `ashot-cli` | Flameshot 风格命令行入口 |
 | `ashot-app` | DBus 服务、GTK 编辑器、设置窗口、Pin 窗口 |
-| `packaging` / `flatpak` | Desktop、AppStream、图标和 Flatpak manifest |
+| `gnome-shell/extensions/ashot-pin@io.github.ashot` | 让带有 `ashot-pin` 标记的 Pin 窗口可靠置顶 |
+| `packaging` | Desktop、AppStream、图标和 RPM/DEB 打包资源 |
 
 ## 3. 主流程
 

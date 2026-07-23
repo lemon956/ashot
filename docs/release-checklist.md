@@ -27,8 +27,8 @@
 
 ## Packaging
 
-- Flatpak manifest builds successfully
-- Flatpak permissions include `--socket=wayland` and do not request X11 or `fallback-x11`
+- Native RPM and DEB application packages build successfully
+- Separate RPM and DEB GNOME Shell extension packages build successfully
 - Desktop file installs under the correct app id
 - AppStream metadata validates
 - Icon is present
@@ -36,7 +36,7 @@
 - `scripts/install-gnome-extension.sh` installs and enables the GNOME Shell extension for user-level testing
 - Distribution packaging keeps `ashot` and `ashot-gnome-shell-extension` separate
 - `scripts/install-release-packages.sh` can download and install both native packages for RPM or DEB users
-- GitHub Release uploads Flatpak, GNOME Shell extension zip, Debian packages, and RPM packages
+- GitHub Release uploads the GNOME Shell extension zip, Debian packages, RPM packages, and native installer
 
 ## Environment Caveats
 

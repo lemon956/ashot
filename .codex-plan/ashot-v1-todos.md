@@ -1,9 +1,9 @@
 # aShot v1 实现 TODO List
 
 ## Summary
-- 目标：实现一个 `GNOME/Wayland only`、`Rust + GTK4/libadwaita`、`Flatpak 优先` 的原生截图工具，首版覆盖截图、编辑、保存/复制、钉图、设置、命令调用、可选顶部入口。
+- 目标：实现一个 `GNOME/Wayland only`、`Rust + GTK4/libadwaita`、通过原生 `RPM/DEB` 包分发的截图工具，首版覆盖截图、编辑、保存/复制、钉图、设置、命令调用、可选顶部入口。
 - 核心原则：截图阶段只走 `GNOME + xdg-desktop-portal` 原生链路；不依赖 X11；不以自绘全屏选区层作为主方案。
-- 交付形态：单仓库 workspace，包含后台服务、CLI、编辑器、钉图窗、配置模块、Flatpak 打包与基础测试。
+- 交付形态：单仓库 workspace，包含后台服务、CLI、编辑器、钉图窗、配置模块、RPM/DEB 打包与基础测试。
 
 ## Implementation TODO
 
@@ -95,7 +95,7 @@
   - 取消时优雅结束
   - 权限/后端缺失时显示错误
 - 将截图结果导入编辑器工作流。
-- 确认 Flatpak 环境与非 Flatpak 环境都使用相同 portal 路线。
+- 确认 RPM/DEB 安装与开发构建都使用相同 portal 路线。
 - 不实现基于全屏透明窗口的像素抓屏逻辑。
 
 ### 6. 编辑器基础框架
@@ -228,9 +228,10 @@
   - 保持 CLI/启动器/快捷键可用
 - 不实现 GNOME Shell 扩展版入口作为 v1 必做项。
 
-### 13. Flatpak 打包与桌面集成
-- 编写 Flatpak manifest。
-- 配置必要权限与 portal 集成。
+### 13. 原生打包与桌面集成
+- 构建 RPM 和 DEB 应用包。
+- 将 GNOME Shell 置顶扩展作为独立 RPM/DEB 包发布。
+- 验证原生安装后的 portal 集成。
 - 补齐桌面文件：
   - `.desktop`
   - appstream metadata
@@ -277,7 +278,7 @@
   - 文字/箭头/画笔/矩形/马赛克
   - 撤销重做
   - 钉图缩放与拖动
-  - Flatpak 包内运行
+  - RPM/DEB 包安装后运行
   - 有托盘扩展与无托盘扩展两种环境
 - 大图测试：
   - 4K 截图编辑与导出不卡死
@@ -312,7 +313,7 @@
 7. 钉图窗口
 8. 设置窗口
 9. 顶部轻量入口
-10. Flatpak 打包、测试、文档
+10. 原生 RPM/DEB 打包、测试、文档
 
 ## Public Interfaces
 - CLI：

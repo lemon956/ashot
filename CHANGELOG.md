@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Distribution now uses native RPM and DEB packages only; the Flatpak manifest,
+  installer, runtime branches, CI job, and release artifacts have been removed.
 - The sidebar setting controls now follow the active tool: color, stroke/effect
   strength, and text controls grey out when the current tool doesn't use them
   (the eyedropper stays available, and the Select tool keeps everything enabled).

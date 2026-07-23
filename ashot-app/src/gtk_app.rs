@@ -5,7 +5,7 @@ use std::{
     fs,
     os::raw::c_char,
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
+    process::Command as ProcessCommand,
     rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -180,30 +180,7 @@ fn path_command_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn pin_viewer_launch_command(
-    app_binary: &Path,
-    image_path: &Path,
-    in_flatpak: bool,
-) -> PinViewerLaunchCommand {
-    if in_flatpak {
-        return PinViewerLaunchCommand {
-            program: "flatpak-spawn".to_string(),
-            args: vec![
-                "--host".to_string(),
-                "gnome-service-client".to_string(),
-                "-t".to_string(),
-                pin_window_tag().to_string(),
-                "--".to_string(),
-                "flatpak".to_string(),
-                "run".to_string(),
-                "--command=ashot-app".to_string(),
-                APP_ID.to_string(),
-                pin_viewer_arg().to_string(),
-                path_command_arg(image_path),
-            ],
-        };
-    }
-
+fn pin_viewer_launch_command(app_binary: &Path, image_path: &Path) -> PinViewerLaunchCommand {
     PinViewerLaunchCommand {
         program: "gnome-service-client".to_string(),
         args: vec![
@@ -217,38 +194,13 @@ fn pin_viewer_launch_command(
     }
 }
 
-fn pin_viewer_launcher_check_command(in_flatpak: bool) -> Option<PinViewerLaunchCommand> {
-    in_flatpak.then(|| PinViewerLaunchCommand {
-        program: "flatpak-spawn".to_string(),
-        args: vec![
-            "--host".to_string(),
-            "sh".to_string(),
-            "-c".to_string(),
-            "command -v gnome-service-client >/dev/null 2>&1".to_string(),
-        ],
-    })
-}
-
 fn executable_exists_in_path(program: &str) -> bool {
     env::var_os("PATH")
         .map(|path| env::split_paths(&path).any(|directory| directory.join(program).is_file()))
         .unwrap_or(false)
 }
 
-fn command_exits_successfully(command: &PinViewerLaunchCommand) -> bool {
-    ProcessCommand::new(&command.program)
-        .args(&command.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-fn pin_viewer_launcher_available(in_flatpak: bool) -> bool {
-    if let Some(command) = pin_viewer_launcher_check_command(in_flatpak) {
-        return command_exits_successfully(&command);
-    }
+fn pin_viewer_launcher_available() -> bool {
     executable_exists_in_path("gnome-service-client")
 }
 
@@ -673,19 +625,6 @@ fn begin_capture_request(
     mode: CaptureMode,
     respond_to: oneshot::Sender<CaptureOutcome>,
 ) {
-    if running_in_flatpak() {
-        runtime.spawn(async move {
-            let result = async {
-                let client = CaptureClient::new().await?;
-                client.capture(mode, None).await
-            }
-            .await;
-            let outcome = state.finish_capture(mode, result);
-            let _ = respond_to.send(outcome);
-        });
-        return;
-    }
-
     let (host_window, temporary_window) = capture_host_window(app);
     let started = Rc::new(Cell::new(false));
     let respond_to = Rc::new(RefCell::new(Some(respond_to)));
@@ -3614,14 +3553,12 @@ fn resolve_pin_viewer_app_binary() -> PathBuf {
 }
 
 fn launch_tagged_pin_viewer(image_path: &Path) -> Result<()> {
-    let in_flatpak = running_in_flatpak();
-    if !pin_viewer_launcher_available(in_flatpak) {
+    if !pin_viewer_launcher_available() {
         return Err(anyhow::anyhow!(
             "gnome-service-client is unavailable; cannot launch tagged pin viewer"
         ));
     }
-    let command =
-        pin_viewer_launch_command(&resolve_pin_viewer_app_binary(), image_path, in_flatpak);
+    let command = pin_viewer_launch_command(&resolve_pin_viewer_app_binary(), image_path);
     ProcessCommand::new(&command.program)
         .args(&command.args)
         .spawn()
@@ -8304,9 +8241,9 @@ async fn run_ocr_backend(config: AppConfig, crop_path: PathBuf) -> Result<String
 }
 
 async fn run_tesseract_ocr(config: &AppConfig, crop_path: &Path) -> Result<String, String> {
-    let (program, args) =
-        tesseract_command_invocation(crop_path, &config.ocr_languages, running_in_flatpak());
-    let output = Command::new(&program).args(&args).output().await.map_err(|error| {
+    let program = "tesseract";
+    let args = tesseract_command_args(crop_path, &config.ocr_languages);
+    let output = Command::new(program).args(&args).output().await.map_err(|error| {
         format!(
             "failed to run {program}: {error}\n{}",
             language_install_command(&config.ocr_languages, LinuxDistroFamily::Unknown)
@@ -8549,25 +8486,6 @@ fn tesseract_command_args(image_path: &Path, languages: &[String]) -> Vec<String
         "--psm".to_string(),
         "6".to_string(),
     ]
-}
-
-fn tesseract_command_invocation(
-    image_path: &Path,
-    languages: &[String],
-    in_flatpak: bool,
-) -> (String, Vec<String>) {
-    let args = tesseract_command_args(image_path, languages);
-    if in_flatpak {
-        let mut host_args = vec!["--host".to_string(), "tesseract".to_string()];
-        host_args.extend(args);
-        ("flatpak-spawn".to_string(), host_args)
-    } else {
-        ("tesseract".to_string(), args)
-    }
-}
-
-fn running_in_flatpak() -> bool {
-    Path::new("/.flatpak-info").exists()
 }
 
 fn effective_tesseract_languages(languages: &[String]) -> Vec<String> {
@@ -8844,12 +8762,6 @@ mod tests {
         rc::Rc,
     };
 
-    use ashot_core::{
-        Annotation, AnnotationData, AppConfig, AppearanceMode, Color, DefaultTool, Document,
-        ExportFormat, MARKER_HIGHLIGHT_ALPHA, Point, Rect,
-    };
-    use ashot_ipc::APP_ID;
-
     use super::{
         ActiveTextEdit, Align, AppStartupBehavior, AppStartupMode, COLOR_MEMORY_BUTTON_SIZE,
         COLOR_MEMORY_SWATCH_SIZE, COLOR_ROW_LIMIT, COLOR_VALUE_BUTTON_HEIGHT,
@@ -8883,17 +8795,21 @@ mod tests {
         pin_editor_should_close_after_success, pin_initial_scale, pin_initial_scale_with_saved,
         pin_picture_can_target, pin_picture_size, pin_scale_save_generation_is_current,
         pin_should_represent_before_action, pin_viewer_arg, pin_viewer_launch_command,
-        pin_viewer_launcher_check_command, pin_window_policy, pin_window_size,
-        pin_window_size_for_scale, pin_window_tag, pin_zoom_from_scroll, pin_zoom_geometry,
-        push_recent_color, remove_favorite_color, render_document_png_bytes, rgb_to_hsl,
-        rgb_to_hsv, rgba_color_at, save_editor_document_to_dir_with_filename, scaled_canvas_point,
-        set_active_text_edit, set_editor_image_source, startup_mode_from_args,
-        stroke_control_title, stroke_control_value_label, suggested_save_filename_at,
-        take_active_text_edit, tesseract_command_args, tesseract_command_invocation,
-        text_controls_width, text_font_button_width, text_for_annotation, text_size_button_width,
-        text_size_options, text_size_wheel_options, tool_can_select_existing, tool_for_digit,
-        tool_icon_label, tool_icon_stroke_width, tool_picks_canvas_color, tool_uses_color,
-        tool_uses_size, tool_uses_text, update_ocr_language_selection,
+        pin_window_policy, pin_window_size, pin_window_size_for_scale, pin_window_tag,
+        pin_zoom_from_scroll, pin_zoom_geometry, push_recent_color, remove_favorite_color,
+        render_document_png_bytes, rgb_to_hsl, rgb_to_hsv, rgba_color_at,
+        save_editor_document_to_dir_with_filename, scaled_canvas_point, set_active_text_edit,
+        set_editor_image_source, startup_mode_from_args, stroke_control_title,
+        stroke_control_value_label, suggested_save_filename_at, take_active_text_edit,
+        tesseract_command_args, text_controls_width, text_font_button_width, text_for_annotation,
+        text_size_button_width, text_size_options, text_size_wheel_options,
+        tool_can_select_existing, tool_for_digit, tool_icon_label, tool_icon_stroke_width,
+        tool_picks_canvas_color, tool_uses_color, tool_uses_size, tool_uses_text,
+        update_ocr_language_selection,
+    };
+    use ashot_core::{
+        Annotation, AnnotationData, AppConfig, AppearanceMode, Color, DefaultTool, Document,
+        ExportFormat, MARKER_HIGHLIGHT_ALPHA, Point, Rect,
     };
 
     use chrono::{Local, TimeZone};
@@ -9629,109 +9545,13 @@ mod tests {
     }
 
     #[test]
-    fn flatpak_tesseract_invocation_runs_host_tesseract() {
-        let (program, args) = tesseract_command_invocation(
-            std::path::Path::new("/tmp/ocr.png"),
-            &["eng".to_string()],
-            true,
-        );
-
-        assert_eq!(program, "flatpak-spawn");
-        assert_eq!(
-            args,
-            vec!["--host", "tesseract", "/tmp/ocr.png", "stdout", "-l", "eng", "--psm", "6"]
-        );
-    }
-
-    #[test]
-    fn flatpak_manifest_is_wayland_only() {
-        let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../flatpak/io.github.ashot.App.json"))
-                .expect("valid Flatpak manifest JSON");
-        let finish_args = manifest
-            .get("finish-args")
-            .and_then(serde_json::Value::as_array)
-            .expect("finish-args array");
-        let finish_args = finish_args
-            .iter()
-            .map(|arg| arg.as_str().expect("finish-args values are strings"))
-            .collect::<Vec<_>>();
-
-        assert!(finish_args.contains(&"--socket=wayland"));
-        assert!(
-            finish_args.iter().all(|arg| !arg.to_ascii_lowercase().contains("x11")),
-            "Wayland-only Flatpak must not request X11 sockets: {finish_args:?}"
-        );
-    }
-
-    #[test]
-    fn flatpak_manifest_has_only_ashot_module() {
-        let manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../flatpak/io.github.ashot.App.json"))
-                .expect("valid Flatpak manifest JSON");
-        let module_names = manifest
-            .get("modules")
-            .and_then(serde_json::Value::as_array)
-            .expect("modules array")
-            .iter()
-            .filter_map(|module| module.get("name").and_then(serde_json::Value::as_str))
-            .collect::<Vec<_>>();
-
-        assert_eq!(module_names, vec!["ashot"]);
-    }
-
-    #[test]
-    fn flatpak_release_artifacts_include_git_tag_version() {
-        let release = include_str!("../../.github/workflows/release.yml");
-        let ci = include_str!("../../.github/workflows/ci.yml");
-
-        assert!(release.contains("ASHOT_VERSION=${GITHUB_REF_NAME}"));
-        assert!(release.contains("io.github.ashot.App-${ASHOT_VERSION}.flatpak"));
-        assert!(release.contains("io.github.ashot.App-${ASHOT_VERSION}.repo.tar.gz"));
-
-        assert!(ci.contains("ASHOT_VERSION=ci-${GITHUB_SHA::7}"));
-        assert!(ci.contains("io.github.ashot.App-${ASHOT_VERSION}.flatpak"));
-        assert!(!release.contains("build-flatpak/io.github.ashot.App.flatpak"));
-        assert!(!ci.contains("build-flatpak/io.github.ashot.App.flatpak"));
-    }
-
-    #[test]
-    fn flatpak_install_script_writes_versioned_bundle() {
-        let script = include_str!("../../scripts/install-flatpak.sh");
-
-        assert!(script.contains("ASHOT_VERSION="));
-        assert!(script.contains("git -C \"${ROOT_DIR}\" describe --tags --exact-match"));
-        assert!(script.contains("git -C \"${ROOT_DIR}\" rev-parse --short=7 HEAD"));
-        assert!(script.contains("ASHOT_VERSION=\"dev-${SHORT_COMMIT:-unknown}\""));
-        assert!(!script.contains("cargo metadata"));
-        assert!(script.contains("io.github.ashot.App-${ASHOT_VERSION}.flatpak"));
-        assert!(script.contains("--repo=\"${BUILD_DIR}/repo\""));
-        assert!(script.contains("flatpak build-bundle"));
-    }
-
-    #[test]
-    fn flatpak_metainfo_exposes_current_cargo_version() {
+    fn appstream_metadata_exposes_current_cargo_version() {
         let metainfo = include_str!("../../packaging/io.github.ashot.App.metainfo.xml");
 
         assert!(
             metainfo.contains(&format!("<release version=\"{}\"", env!("CARGO_PKG_VERSION"))),
-            "Flatpak/AppStream metadata must expose the Cargo package version so flatpak can parse it"
+            "AppStream metadata must expose the Cargo package version"
         );
-    }
-
-    #[test]
-    fn flatpak_install_script_starts_new_service_after_install() {
-        let script = include_str!("../../scripts/install-flatpak.sh");
-        let kill_position =
-            script.find("flatpak kill").expect("install script should stop old service");
-        let start_position =
-            script.find("nohup flatpak run").expect("install script should start service");
-
-        assert!(kill_position < start_position);
-        assert!(script.contains("flatpak run"));
-        assert!(script.contains("--command=ashot-app"));
-        assert!(script.contains("io.github.ashot.App"));
-        assert!(script.contains("--service"));
     }
 
     #[test]
@@ -10059,11 +9879,8 @@ mod tests {
 
     #[test]
     fn pin_viewer_launch_command_uses_gnome_service_client_on_host() {
-        let command = pin_viewer_launch_command(
-            Path::new("/usr/bin/ashot-app"),
-            Path::new("/tmp/pin.png"),
-            false,
-        );
+        let command =
+            pin_viewer_launch_command(Path::new("/usr/bin/ashot-app"), Path::new("/tmp/pin.png"));
 
         assert_eq!(command.program, "gnome-service-client");
         assert_eq!(
@@ -10077,45 +9894,6 @@ mod tests {
                 "/tmp/pin.png"
             ]
         );
-    }
-
-    #[test]
-    fn pin_viewer_launch_command_uses_host_gnome_service_client_from_flatpak() {
-        let command = pin_viewer_launch_command(
-            Path::new("/app/bin/ashot-app"),
-            Path::new("/tmp/pin.png"),
-            true,
-        );
-
-        assert_eq!(command.program, "flatpak-spawn");
-        assert_eq!(
-            command.args,
-            vec![
-                "--host",
-                "gnome-service-client",
-                "-t",
-                pin_window_tag(),
-                "--",
-                "flatpak",
-                "run",
-                "--command=ashot-app",
-                APP_ID,
-                pin_viewer_arg(),
-                "/tmp/pin.png"
-            ]
-        );
-    }
-
-    #[test]
-    fn pin_viewer_launcher_check_command_verifies_host_gnome_service_client_from_flatpak() {
-        let command = pin_viewer_launcher_check_command(true).expect("flatpak preflight command");
-
-        assert_eq!(command.program, "flatpak-spawn");
-        assert_eq!(
-            command.args,
-            vec!["--host", "sh", "-c", "command -v gnome-service-client >/dev/null 2>&1"]
-        );
-        assert!(pin_viewer_launcher_check_command(false).is_none());
     }
 
     #[test]
@@ -10167,7 +9945,7 @@ mod tests {
     }
 
     #[test]
-    fn release_workflow_builds_flatpak_distro_packages_and_extension_bundle() {
+    fn release_workflow_builds_native_packages_and_extension_bundle() {
         let workflow = include_str!("../../.github/workflows/release.yml");
         let script = include_str!("../../scripts/build-distro-packages.sh");
         let installer = include_str!("../../scripts/install-release-packages.sh");
@@ -10194,7 +9972,6 @@ mod tests {
         assert!(installer.contains("ashot-gnome-shell-extension"));
         assert!(installer.contains("EXT_UUID=\"ashot-pin@io.github.ashot\""));
         assert!(installer.contains("gnome-extensions enable \"${EXT_UUID}\""));
-        assert!(readme.contains("| `io.github.ashot.App-*.flatpak` |"));
         assert!(readme.contains("| `ashot_*_amd64.deb` / `ashot-*.x86_64.rpm` |"));
         assert!(readme.contains(
             "curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh"
