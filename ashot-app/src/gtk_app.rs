@@ -10005,6 +10005,7 @@ mod tests {
     #[test]
     fn release_workflow_builds_native_packages_and_extension_bundle() {
         let workflow = include_str!("../../.github/workflows/release.yml");
+        let ci = include_str!("../../.github/workflows/ci.yml");
         let script = include_str!("../../scripts/build-distro-packages.sh");
         let installer = include_str!("../../scripts/install-release-packages.sh");
         let readme = include_str!("../../README.md");
@@ -10015,7 +10016,14 @@ mod tests {
         assert!(workflow.contains("build-packages/*.rpm"));
         assert!(workflow.contains("build-packages/*.shell-extension.zip"));
         assert!(workflow.contains("build-packages/install.sh"));
-        assert!(workflow.contains("s#__ASHOT_REPO__#${GITHUB_REPOSITORY}#g"));
+        assert!(
+            workflow.contains("cp scripts/install-release-packages.sh build-packages/install.sh")
+        );
+        assert!(workflow.contains("ASHOT_VERSION=\"${GITHUB_REF_NAME}\""));
+        assert!(workflow.contains("sh build-packages/install.sh invalid"));
+        assert!(!workflow.contains("__ASHOT_REPO__"));
+        assert!(ci.contains("ASHOT_VERSION=v-test"));
+        assert!(ci.contains("sh scripts/install-release-packages.sh invalid"));
         assert!(script.contains("build_deb_package \"ashot\""));
         assert!(script.contains("build_deb_package \"ashot-gnome-shell-extension\""));
         assert!(script.contains("build_rpm_package \"ashot\""));
@@ -10026,14 +10034,25 @@ mod tests {
         assert!(installer.contains("install_deb_packages"));
         assert!(installer.contains("detect_package_kind"));
         assert!(installer.contains("resolve_latest_version"));
-        assert!(installer.contains("__ASHOT_REPO__"));
+        assert!(installer.contains("DEFAULT_REPO=\"${ASHOT_DEFAULT_REPO:-lemon956/ashot}\""));
+        assert!(installer.contains("REPO=\"${ASHOT_REPO:-${DEFAULT_REPO}}\""));
+        assert!(!installer.contains("__ASHOT_REPO__"));
+        assert!(!installer.contains("Set ASHOT_REPO"));
         assert!(installer.contains("ashot-gnome-shell-extension"));
         assert!(installer.contains("EXT_UUID=\"ashot-pin@io.github.ashot\""));
         assert!(installer.contains("gnome-extensions enable \"${EXT_UUID}\""));
         assert!(readme.contains("| `ashot_*_amd64.deb` / `ashot-*.x86_64.rpm` |"));
         assert!(readme.contains(
-            "curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh"
+            "curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh"
         ));
+        assert!(readme.contains(
+            "curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh -s -- rpm"
+        ));
+        assert!(readme.contains(
+            "curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh -s -- deb"
+        ));
+        assert!(!readme.contains("owner/ashot"));
+        assert!(!readme.contains("0.1.0"));
         assert!(readme.contains("gnome-extensions enable ashot-pin@io.github.ashot"));
     }
 

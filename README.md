@@ -65,28 +65,13 @@ One-line native install from GitHub Releases:
 
 ```bash
 # Auto-detect RPM or DEB package manager
-curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh
 
 # Force RPM
-curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh -s -- rpm
+curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh -s -- rpm
 
 # Force DEB
-curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh -s -- deb
-```
-
-Native package examples when you already downloaded the release assets:
-
-```bash
-# Debian/Ubuntu style, app only
-sudo apt install ./ashot_0.1.0_amd64.deb
-
-# Debian/Ubuntu style, app + GNOME extension
-sudo apt install ./ashot_0.1.0_amd64.deb \
-  ./ashot-gnome-shell-extension_0.1.0_all.deb
-
-# Fedora/RHEL style, app + GNOME extension
-sudo dnf install ./ashot-0.1.0-1.x86_64.rpm \
-  ./ashot-gnome-shell-extension-0.1.0-1.noarch.rpm
+curl -fsSL https://github.com/lemon956/ashot/releases/latest/download/install.sh | sh -s -- deb
 ```
 
 GNOME Shell extensions are enabled per user, so native extension packages still
@@ -97,15 +82,21 @@ gnome-extensions enable ashot-pin@io.github.ashot
 ```
 
 When running the installer directly from a checkout instead of the release
-asset, provide the repository and optionally the release tag:
+asset, it uses the same official repository by default:
 
 ```bash
+# Auto-detect RPM or DEB package manager
+./scripts/install-release-packages.sh
+
 # RPM distributions
-ASHOT_REPO=owner/ashot ASHOT_VERSION=v0.1.0 ./scripts/install-release-packages.sh rpm
+./scripts/install-release-packages.sh rpm
 
 # Debian/Ubuntu distributions
-ASHOT_REPO=owner/ashot ASHOT_VERSION=v0.1.0 ./scripts/install-release-packages.sh deb
+./scripts/install-release-packages.sh deb
 ```
+
+Forks and mirrors can override the repository with `ASHOT_REPO`; pin a specific
+release with `ASHOT_VERSION`.
 
 ## GNOME 50 Pin Windows
 

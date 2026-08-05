@@ -47,10 +47,14 @@ jobs:
             -f \
             -o build-packages \
             gnome-shell/extensions/ashot-pin@io.github.ashot
-          sed "s#__ASHOT_REPO__#${GITHUB_REPOSITORY}#g" \
-            scripts/install-release-packages.sh \
-            > build-packages/install.sh
+          cp scripts/install-release-packages.sh build-packages/install.sh
           chmod +x build-packages/install.sh
+          installer_output="$(
+            ASHOT_VERSION="${GITHUB_REF_NAME}" \
+              sh build-packages/install.sh invalid 2>&1 || true
+          )"
+          printf '%s\n' "${installer_output}" \
+            | grep -F 'Usage: curl -fsSL <install.sh-url>' >/dev/null
 
       - name: Create changelog
         run: |

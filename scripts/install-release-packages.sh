@@ -1,24 +1,11 @@
 #!/bin/sh
 set -eu
 
-DEFAULT_REPO="${ASHOT_DEFAULT_REPO:-__ASHOT_REPO__}"
+DEFAULT_REPO="${ASHOT_DEFAULT_REPO:-lemon956/ashot}"
 REPO="${ASHOT_REPO:-${DEFAULT_REPO}}"
 VERSION="${ASHOT_VERSION:-latest}"
 KIND="${1:-auto}"
 EXT_UUID="ashot-pin@io.github.ashot"
-
-if [ -z "${REPO}" ] || [ "${REPO}" = "__ASHOT_REPO__" ]; then
-  cat >&2 <<'EOF'
-Set ASHOT_REPO to the GitHub repository, for example:
-
-  curl -fsSL https://raw.githubusercontent.com/owner/ashot/main/scripts/install-release-packages.sh | ASHOT_REPO=owner/ashot sh
-
-Release assets also provide install.sh with the repository baked in:
-
-  curl -fsSL https://github.com/owner/ashot/releases/latest/download/install.sh | sh
-EOF
-  exit 1
-fi
 
 need_command() {
   if ! command -v "$1" >/dev/null 2>&1; then

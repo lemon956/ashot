@@ -69,6 +69,12 @@ jobs:
           bash -n scripts/install-gnome-extension.sh
           bash -n scripts/build-distro-packages.sh
           sh -n scripts/install-release-packages.sh
+          installer_output="$(
+            ASHOT_VERSION=v-test \
+              sh scripts/install-release-packages.sh invalid 2>&1 || true
+          )"
+          printf '%s\n' "${installer_output}" \
+            | grep -F 'Usage: curl -fsSL <install.sh-url>' >/dev/null
 
       - name: Test core
         run: cargo test -p ashot-core --all-features

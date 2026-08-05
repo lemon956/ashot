@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Ctrl+Shift+C` copies the edited screenshot to the clipboard and exits; the
   Copy & Exit button advertises the shortcut in its tooltip.
 
+### Fixed
+
+- The release installer now defaults to the official `lemon956/ashot`
+  repository, so the one-line README commands work without configuration.
+
 ### Changed
 
 - Distribution now uses native RPM and DEB packages only; the Flatpak manifest,
