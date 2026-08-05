@@ -977,6 +977,24 @@ fn tool_for_digit(digit: u32) -> Option<DefaultTool> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditorCopyShortcutAction {
+    Copy,
+    CopyAndExit,
+}
+
+fn editor_copy_shortcut_action(
+    ctrl: bool,
+    shift: bool,
+    unicode: Option<char>,
+) -> Option<EditorCopyShortcutAction> {
+    if !ctrl || !matches!(unicode, Some('c') | Some('C')) {
+        return None;
+    }
+
+    Some(if shift { EditorCopyShortcutAction::CopyAndExit } else { EditorCopyShortcutAction::Copy })
+}
+
 fn apply_editor_zoom(
     overlay: &Overlay,
     canvas: &DrawingArea,
@@ -1716,8 +1734,11 @@ fn present_editor(
     let pin = action_icon_button("view-pin-symbolic", "Pin Screenshot");
     let [save_label, save_to_label, save_exit_label] = output_action_menu_items();
     let save = action_text_button("document-save-symbolic", save_label, "Save (Ctrl+S)");
-    let copy_exit =
-        action_text_button("edit-copy-symbolic", output_action_primary_label(), "Copy and Exit");
+    let copy_exit = action_text_button(
+        "edit-copy-symbolic",
+        output_action_primary_label(),
+        output_action_primary_tooltip(),
+    );
     let save_to = action_text_button(
         "folder-save-symbolic",
         save_to_label,
@@ -2936,6 +2957,7 @@ fn present_editor(
     let undo_for_keys = undo.clone();
     let redo_for_keys = redo.clone();
     let copy_for_keys = copy.clone();
+    let copy_exit_for_keys = copy_exit.clone();
     let save_for_keys = save.clone();
     let save_to_for_keys = save_to.clone();
     let select_tool_for_keys = select_tool.clone();
@@ -2958,6 +2980,14 @@ fn present_editor(
 
         // Editor-wide accelerators that do not go through the annotation/history
         // path. These reuse the existing buttons so behaviour stays identical.
+        if let Some(action) = editor_copy_shortcut_action(ctrl, shift, unicode) {
+            match action {
+                EditorCopyShortcutAction::Copy => copy_for_keys.activate(),
+                EditorCopyShortcutAction::CopyAndExit => copy_exit_for_keys.activate(),
+            };
+            return glib::Propagation::Stop;
+        }
+
         if ctrl {
             match unicode {
                 Some('z') | Some('Z') if !shift => {
@@ -2966,10 +2996,6 @@ fn present_editor(
                 }
                 Some('z') | Some('Z') | Some('y') | Some('Y') => {
                     redo_for_keys.activate();
-                    return glib::Propagation::Stop;
-                }
-                Some('c') | Some('C') => {
-                    copy_for_keys.activate();
                     return glib::Propagation::Stop;
                 }
                 Some('s') | Some('S') if shift => {
@@ -3794,6 +3820,10 @@ fn action_text_button(icon_name: &str, label: &str, tooltip: &str) -> Button {
 
 fn output_action_primary_label() -> &'static str {
     "Copy & Exit"
+}
+
+fn output_action_primary_tooltip() -> &'static str {
+    "Copy and Exit (Ctrl+Shift+C)"
 }
 
 fn output_action_menu_items() -> [&'static str; 3] {
@@ -8765,22 +8795,23 @@ mod tests {
     use super::{
         ActiveTextEdit, Align, AppStartupBehavior, AppStartupMode, COLOR_MEMORY_BUTTON_SIZE,
         COLOR_MEMORY_SWATCH_SIZE, COLOR_ROW_LIMIT, COLOR_VALUE_BUTTON_HEIGHT,
-        COLOR_VALUE_BUTTON_WIDTH, DraftAnnotation, EditorCursorKind, EditorScrollAction, HslColor,
-        PinClickAction, SIDEBAR_ACTION_BUTTON_HEIGHT, SIDEBAR_ACTION_BUTTON_WIDTH,
-        SIDEBAR_TOOL_BUTTON_HEIGHT, SIDEBAR_TOOL_BUTTON_WIDTH, STROKE_MENU_BUTTON_HEIGHT,
-        STROKE_MENU_BUTTON_WIDTH, STROKE_PREVIEW_HEIGHT, STROKE_PREVIEW_WIDTH,
-        TOOL_ICON_CANVAS_SIZE, add_favorite_color, annotation_keeps_selection_after_creation,
-        annotation_snapshot_for_draw, app_startup_behavior, appearance_color_scheme,
-        appearance_mode_from_index, appearance_mode_index, appearance_mode_labels,
-        apply_export_extension, apply_size_to_selected_annotation, arrow_head_geometry,
-        arrow_head_points, arrow_shape_geometry, arrow_visual_stroke_width, blur_radius_for_stroke,
+        COLOR_VALUE_BUTTON_WIDTH, DraftAnnotation, EditorCopyShortcutAction, EditorCursorKind,
+        EditorScrollAction, HslColor, PinClickAction, SIDEBAR_ACTION_BUTTON_HEIGHT,
+        SIDEBAR_ACTION_BUTTON_WIDTH, SIDEBAR_TOOL_BUTTON_HEIGHT, SIDEBAR_TOOL_BUTTON_WIDTH,
+        STROKE_MENU_BUTTON_HEIGHT, STROKE_MENU_BUTTON_WIDTH, STROKE_PREVIEW_HEIGHT,
+        STROKE_PREVIEW_WIDTH, TOOL_ICON_CANVAS_SIZE, add_favorite_color,
+        annotation_keeps_selection_after_creation, annotation_snapshot_for_draw,
+        app_startup_behavior, appearance_color_scheme, appearance_mode_from_index,
+        appearance_mode_index, appearance_mode_labels, apply_export_extension,
+        apply_size_to_selected_annotation, arrow_head_geometry, arrow_head_points,
+        arrow_shape_geometry, arrow_visual_stroke_width, blur_radius_for_stroke,
         capture_should_use_fresh_anchor, clamp_magnifier_zoom, clamp_text_size,
         counter_preview_radius, counter_size_context, crop_image_region,
         cursor_name_for_surface_edge, draft_preview_for_draw, draft_tool_can_draw,
         editor_adjustment_value_after_scroll, editor_base_surface, editor_color_palette,
-        editor_cursor_for_tool, editor_cursor_kind_for_tool, editor_favorite_palette,
-        editor_initial_scale, editor_initial_size, editor_scroll_action, editor_status_text,
-        editor_stroke_widths, editor_tool_layout, editor_view_size,
+        editor_copy_shortcut_action, editor_cursor_for_tool, editor_cursor_kind_for_tool,
+        editor_favorite_palette, editor_initial_scale, editor_initial_size, editor_scroll_action,
+        editor_status_text, editor_stroke_widths, editor_tool_layout, editor_view_size,
         editor_zoom_anchor_adjustment_value, editor_zoom_from_scroll, extract_ocr_install_command,
         eyedropper_magnifier_point, filter_font_families, filter_ocr_symbols, fit_scale,
         font_family_preview_markup, font_family_row_content_halign, font_family_row_fixed_height,
@@ -8789,8 +8820,8 @@ mod tests {
         mosaic_pixel_size_for_stroke, moving_delta_and_update, next_pin_scale_save_generation,
         normalized_save_filename, ocr_language_label, ocr_result_body_text,
         ocr_result_primary_action, ocr_result_title, ocr_space_curl_args, ocr_space_language_arg,
-        output_action_menu_items, output_action_primary_label, parse_hex_color,
-        parse_ocr_space_response, pin_click_action, pin_click_controller_button,
+        output_action_menu_items, output_action_primary_label, output_action_primary_tooltip,
+        parse_hex_color, parse_ocr_space_response, pin_click_action, pin_click_controller_button,
         pin_context_menu_labels, pin_context_popover_rect, pin_dimension_label, pin_display_size,
         pin_editor_should_close_after_success, pin_initial_scale, pin_initial_scale_with_saved,
         pin_picture_can_target, pin_picture_size, pin_scale_save_generation_is_current,
@@ -8913,6 +8944,28 @@ mod tests {
             editor_scroll_action(1.0, 0.0, -1.0, gtk4::gdk::ModifierType::CONTROL_MASK),
             EditorScrollAction::Zoom(editor_zoom_from_scroll(1.0, -1.0))
         );
+    }
+
+    #[test]
+    fn editor_copy_shortcuts_split_copy_and_copy_exit() {
+        assert_eq!(
+            editor_copy_shortcut_action(true, false, Some('c')),
+            Some(EditorCopyShortcutAction::Copy)
+        );
+        assert_eq!(
+            editor_copy_shortcut_action(true, false, Some('C')),
+            Some(EditorCopyShortcutAction::Copy)
+        );
+        assert_eq!(
+            editor_copy_shortcut_action(true, true, Some('c')),
+            Some(EditorCopyShortcutAction::CopyAndExit)
+        );
+        assert_eq!(
+            editor_copy_shortcut_action(true, true, Some('C')),
+            Some(EditorCopyShortcutAction::CopyAndExit)
+        );
+        assert_eq!(editor_copy_shortcut_action(false, true, Some('C')), None);
+        assert_eq!(editor_copy_shortcut_action(true, true, Some('x')), None);
     }
 
     #[test]
@@ -9166,6 +9219,11 @@ mod tests {
     fn output_actions_keep_done_primary_and_group_secondary_items() {
         assert_eq!(output_action_primary_label(), "Copy & Exit");
         assert_eq!(output_action_menu_items(), ["Save", "Save To", "Save & Exit"]);
+    }
+
+    #[test]
+    fn output_primary_action_tooltip_advertises_copy_exit_shortcut() {
+        assert_eq!(output_action_primary_tooltip(), "Copy and Exit (Ctrl+Shift+C)");
     }
 
     #[test]
