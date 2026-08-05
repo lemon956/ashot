@@ -1373,6 +1373,9 @@ mod tests {
         update_rendered_image,
     };
 
+    const COUNTER_TEST_COLOR: Color = Color::rgba(232, 62, 38, 255);
+    const COUNTER_TEXT_CHANNEL_LIFT: u8 = 8;
+
     fn render_counter_for_test(number: u32, radius: u32) -> RgbaImage {
         let size = radius.saturating_mul(2).saturating_add(24);
         let center = size as f32 / 2.0;
@@ -1382,14 +1385,19 @@ mod tests {
             &[Annotation::new(AnnotationData::Counter {
                 center: Point::new(center, center),
                 number,
-                color: Color::rgba(232, 62, 38, 255),
+                color: COUNTER_TEST_COLOR,
                 radius,
             })],
         )
     }
 
     fn is_counter_text_pixel(pixel: &Rgba<u8>) -> bool {
-        pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220 && pixel[3] > 0
+        // Tiny Pango glyphs can use subpixel antialiasing, so Ubuntu may not
+        // produce any nearly pure-white pixels. Detect the text by how much it
+        // lightens the known red badge background instead.
+        pixel[3] > 0
+            && pixel[1] > COUNTER_TEST_COLOR.g.saturating_add(COUNTER_TEXT_CHANNEL_LIFT)
+            && pixel[2] > COUNTER_TEST_COLOR.b.saturating_add(COUNTER_TEXT_CHANNEL_LIFT)
     }
 
     #[test]
