@@ -1108,38 +1108,77 @@ unsafe extern "C" {
 }
 
 fn present_launcher(app: &adw::Application, state: Arc<ServiceState>, runtime: Handle) {
+    install_editor_css();
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("aShot")
-        .default_width(420)
-        .default_height(220)
+        .default_width(460)
+        .default_height(280)
         .build();
 
-    let root = GtkBox::new(Orientation::Vertical, 12);
-    root.set_margin_top(24);
-    root.set_margin_bottom(24);
-    root.set_margin_start(24);
-    root.set_margin_end(24);
+    let root = GtkBox::new(Orientation::Vertical, 0);
 
-    let title = Label::new(Some("GNOME / Wayland native screenshot workflow"));
-    title.add_css_class("title-2");
-    title.set_wrap(true);
-    root.append(&title);
+    let header = HeaderBar::new();
+    let window_title = adw::WindowTitle::new("aShot", "Screenshot & Annotation");
+    header.set_title_widget(Some(&window_title));
 
+    let settings_btn = action_icon_button("emblem-system-symbolic", "Settings");
+    let app_for_settings = app.clone();
+    let state_for_settings = state.clone();
+    settings_btn.connect_clicked(move |_| {
+        present_settings(&app_for_settings, state_for_settings.clone());
+    });
+    header.pack_end(&settings_btn);
+    root.append(&header);
+
+    let content = GtkBox::new(Orientation::Vertical, 16);
+    content.set_margin_top(20);
+    content.set_margin_bottom(20);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
+
+    let hero_box = GtkBox::new(Orientation::Vertical, 6);
+    let title = Label::new(Some("Select Capture Mode"));
+    title.add_css_class("title-3");
+    title.set_xalign(0.0);
     let subtitle = Label::new(Some(
-        "Use the buttons below for testing. In daily use, bind `ashot gui` to a Linux desktop shortcut.",
+        "Choose a region, fullscreen display, or an active window to capture.",
     ));
+    subtitle.add_css_class("dim-label");
     subtitle.set_wrap(true);
     subtitle.set_xalign(0.0);
-    root.append(&subtitle);
+    hero_box.append(&title);
+    hero_box.append(&subtitle);
+    content.append(&hero_box);
 
-    let buttons = GtkBox::new(Orientation::Horizontal, 8);
-    for (label, mode) in [
-        ("Region", CaptureMode::Area),
-        ("Screen", CaptureMode::Screen),
-        ("Window", CaptureMode::Window),
+    let buttons = GtkBox::new(Orientation::Horizontal, 10);
+    buttons.set_hexpand(true);
+    for (label, icon_name, mode, is_primary) in [
+        ("Region", "edit-select-all-symbolic", CaptureMode::Area, true),
+        ("Screen", "video-display-symbolic", CaptureMode::Screen, false),
+        ("Window", "window-new-symbolic", CaptureMode::Window, false),
     ] {
-        let button = Button::with_label(label);
+        let button = Button::new();
+        let btn_box = GtkBox::new(Orientation::Vertical, 6);
+        btn_box.set_margin_top(10);
+        btn_box.set_margin_bottom(10);
+        btn_box.set_margin_start(12);
+        btn_box.set_margin_end(12);
+
+        let icon = gtk::Image::from_icon_name(icon_name);
+        icon.set_pixel_size(24);
+        let btn_label = Label::new(Some(label));
+        btn_label.add_css_class("heading");
+
+        btn_box.append(&icon);
+        btn_box.append(&btn_label);
+        button.set_child(Some(&btn_box));
+        button.set_hexpand(true);
+        button.add_css_class("ashot-launcher-mode-btn");
+        if is_primary {
+            button.add_css_class("suggested-action");
+        }
+
         let state = state.clone();
         let runtime = runtime.clone();
         button.connect_clicked(move |_| {
@@ -1153,20 +1192,25 @@ fn present_launcher(app: &adw::Application, state: Arc<ServiceState>, runtime: H
         });
         buttons.append(&button);
     }
-    root.append(&buttons);
+    content.append(&buttons);
 
-    let settings = Button::with_label("Settings");
-    let app = app.clone();
-    settings.connect_clicked(move |_| {
-        present_settings(&app, state.clone());
-    });
-    root.append(&settings);
+    let hint_card = GtkBox::new(Orientation::Horizontal, 8);
+    hint_card.add_css_class("ashot-launcher-hint");
+    let hint_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+    let hint_text = Label::new(Some("Tip: In daily use, bind `ashot gui` to a desktop shortcut."));
+    hint_text.set_wrap(true);
+    hint_text.set_xalign(0.0);
+    hint_card.append(&hint_icon);
+    hint_card.append(&hint_text);
+    content.append(&hint_card);
 
+    root.append(&content);
     window.set_content(Some(&root));
     window.present();
 }
 
 fn present_settings(app: &adw::Application, state: Arc<ServiceState>) {
+    install_editor_css();
     let window = adw::PreferencesWindow::builder()
         .application(app)
         .title("aShot Settings")
@@ -1728,6 +1772,11 @@ fn present_editor(
     };
 
     let header = HeaderBar::new();
+    let window_title = adw::WindowTitle::new(
+        "aShot Editor",
+        &format!("{} × {} px", base_image.width(), base_image.height()),
+    );
+    header.set_title_widget(Some(&window_title));
     root.append(&header);
     info!("present_editor header installed");
 
@@ -1756,12 +1805,21 @@ fn present_editor(
     let save_close =
         action_text_button("document-save-as-symbolic", save_exit_label, "Save and Exit");
 
-    // The header used to be empty; host the editing actions here so the sidebar
-    // can lead with the tools instead of an action row.
-    header.pack_start(&undo);
-    header.pack_start(&redo);
-    header.pack_end(&pin);
-    header.pack_end(&copy);
+    let history_box = GtkBox::new(Orientation::Horizontal, 0);
+    history_box.add_css_class("linked");
+    history_box.append(&undo);
+    history_box.append(&redo);
+    header.pack_start(&history_box);
+
+    let output_more = output_actions_menu(&copy_compressed, &save, &save_to, &save_close);
+    copy_exit.add_css_class("ashot-action-primary");
+
+    let header_actions = GtkBox::new(Orientation::Horizontal, 6);
+    header_actions.append(&pin);
+    header_actions.append(&copy);
+    header_actions.append(&output_more);
+    header_actions.append(&copy_exit);
+    header.pack_end(&header_actions);
 
     let overlay = Overlay::new();
     overlay.set_hexpand(false);
@@ -2026,7 +2084,7 @@ fn present_editor(
     editor_body.set_hexpand(true);
     editor_body.set_vexpand(true);
 
-    let left_panel = GtkBox::new(Orientation::Vertical, 10);
+    let left_panel = GtkBox::new(Orientation::Vertical, 6);
     left_panel.add_css_class("ashot-sidebar");
     left_panel.set_hexpand(false);
     left_panel.set_vexpand(true);
@@ -2035,18 +2093,10 @@ fn present_editor(
     left_panel.set_margin_start(4);
     left_panel.set_margin_end(4);
 
-    left_panel.append(&section_title("Output"));
-    info!("present_editor left panel actions added");
-    let output_actions = GtkBox::new(Orientation::Horizontal, 6);
-    copy_exit.set_hexpand(true);
-    output_actions.append(&copy_exit);
-    copy_exit.add_css_class("ashot-action-primary");
-    let output_more = output_actions_menu(&copy_compressed, &save, &save_to, &save_close);
-    output_actions.append(&output_more);
-    left_panel.append(&output_actions);
-    update_history_action_buttons(&history, &undo, &redo);
-
-    left_panel.append(&section_title("Tools"));
+    // 1. Tools Card (12 Drawing Tools + Integrated OCR)
+    let tools_card = GtkBox::new(Orientation::Vertical, 6);
+    tools_card.add_css_class("ashot-card");
+    tools_card.append(&section_title("Tools"));
     let tool_grid = Grid::new();
     tool_grid.set_row_spacing(5);
     tool_grid.set_column_spacing(5);
@@ -2088,12 +2138,151 @@ fn present_editor(
         tool_grid.attach(&button, (index % 4) as i32, (index / 4) as i32, 1, 1);
         tool_buttons.borrow_mut().push((tool, button));
     }
-    left_panel.append(&tool_grid);
-    info!("present_editor tool grid added");
+    tools_card.append(&tool_grid);
 
-    // View / zoom controls — physical buttons mirroring the Ctrl+wheel zoom.
-    left_panel.append(&section_title("View"));
-    let zoom_controls = GtkBox::new(Orientation::Horizontal, 6);
+    let ocr_row = GtkBox::new(Orientation::Horizontal, 5);
+    let ocr_tool_button = Button::new();
+    let ocr_tool_content = GtkBox::new(Orientation::Horizontal, 4);
+    ocr_tool_content.set_halign(Align::Center);
+    ocr_tool_content.append(&tool_icon_area(DefaultTool::Ocr));
+    ocr_tool_content.append(&Label::new(Some("OCR")));
+    ocr_tool_button.set_child(Some(&ocr_tool_content));
+    ocr_tool_button.set_tooltip_text(Some("Recognize text from a selected region"));
+    ocr_tool_button.set_hexpand(true);
+    ocr_tool_button.set_size_request(0, SIDEBAR_TOOL_BUTTON_HEIGHT);
+    ocr_tool_button.add_css_class("ashot-tool-button");
+    let document_for_ocr_button = document.clone();
+    let tool_buttons_for_ocr = tool_buttons.clone();
+    let canvas_for_ocr_button = canvas.clone();
+    let state_for_ocr_button = state.clone();
+    let refresh_status_for_ocr = refresh_status.clone();
+    let tool_ui_refresh_for_ocr = tool_ui_refresh.clone();
+    ocr_tool_button.connect_clicked(move |_| {
+        if let Ok(mut document) = document_for_ocr_button.try_borrow_mut() {
+            document.active_tool = DefaultTool::Ocr;
+        }
+        update_tool_button_selection(&tool_buttons_for_ocr, DefaultTool::Ocr);
+        apply_editor_cursor(&canvas_for_ocr_button, DefaultTool::Ocr);
+        if let Some(refresh) = tool_ui_refresh_for_ocr.borrow().as_ref() {
+            refresh(DefaultTool::Ocr);
+        }
+        persist_config_change(&state_for_ocr_button, |config| {
+            config.default_tool = DefaultTool::Ocr;
+        });
+        refresh_status_for_ocr(None);
+    });
+    tool_buttons.borrow_mut().push((DefaultTool::Ocr, ocr_tool_button.clone()));
+    ocr_row.append(&ocr_tool_button);
+
+    let ocr_language_selector = ocr_language_menu(active_ocr_languages.clone(), state.clone());
+    ocr_language_selector.add_css_class("ashot-compact-menu");
+    ocr_language_selector.set_hexpand(true);
+    ocr_row.append(&ocr_language_selector);
+    tools_card.append(&ocr_row);
+
+    let ocr_filter_symbols_toggle = gtk::CheckButton::with_label("Filter emoji/symbols");
+    ocr_filter_symbols_toggle.set_active(config.ocr_filter_symbols);
+    ocr_filter_symbols_toggle
+        .set_tooltip_text(Some("Remove emoji and decorative symbol noise from OCR text"));
+    ocr_filter_symbols_toggle.add_css_class("ashot-compact-check");
+    let active_ocr_filter_symbols_for_toggle = active_ocr_filter_symbols.clone();
+    let state_for_ocr_filter = state.clone();
+    ocr_filter_symbols_toggle.connect_toggled(move |button| {
+        active_ocr_filter_symbols_for_toggle.set(button.is_active());
+        persist_config_change(&state_for_ocr_filter, |config| {
+            config.ocr_filter_symbols = button.is_active();
+        });
+    });
+    tools_card.append(&ocr_filter_symbols_toggle);
+    update_tool_button_selection(&tool_buttons, config.default_tool);
+    left_panel.append(&tools_card);
+    info!("present_editor tools card added");
+
+    // 2. Properties Card (Color, Stroke, Text)
+    let props_card = GtkBox::new(Orientation::Vertical, 6);
+    props_card.add_css_class("ashot-card");
+
+    let stroke_previews = Rc::new(RefCell::new(Vec::<DrawingArea>::new()));
+    let color_ui_refresh = Rc::new(RefCell::new(None::<ColorCallback>));
+    let recent_color_recorder = Rc::new(RefCell::new(None::<ColorCallback>));
+    let (color_picker, color_setting_controls) = color_picker_section(
+        active_color.clone(),
+        stroke_previews.clone(),
+        document.clone(),
+        tool_buttons.clone(),
+        color_ui_refresh.clone(),
+        recent_color_recorder.clone(),
+        canvas.clone(),
+        state.clone(),
+        history.clone(),
+        undo.clone(),
+        redo.clone(),
+        refresh_status.clone(),
+        show_toast.clone(),
+        queue_render_cache.clone(),
+        active_magnifier_enabled.clone(),
+        active_magnifier_zoom.clone(),
+        tool_ui_refresh.clone(),
+    );
+    props_card.append(&color_picker);
+    info!("present_editor color section added");
+
+    let stroke_title = section_title("Stroke / Effect");
+    props_card.append(&stroke_title);
+    let (stroke_menu, refresh_stroke_control) = stroke_width_dropdown(
+        stroke_title,
+        active_stroke.clone(),
+        active_color.clone(),
+        stroke_previews.clone(),
+        document.clone(),
+        history.clone(),
+        canvas.clone(),
+        undo.clone(),
+        redo.clone(),
+        state.clone(),
+        refresh_status.clone(),
+        queue_render_cache.clone(),
+    );
+    props_card.append(&stroke_menu);
+    info!("present_editor stroke section added");
+
+    props_card.append(&section_title("Text"));
+    let text_controls = GtkBox::new(Orientation::Horizontal, TEXT_CONTROL_GAP);
+    text_controls.add_css_class("ashot-text-controls");
+    text_controls.set_size_request(text_controls_width(), -1);
+    let text_font_menu = text_font_selector(
+        active_text_family.clone(),
+        document.clone(),
+        history.clone(),
+        canvas.clone(),
+        undo.clone(),
+        redo.clone(),
+        state.clone(),
+        refresh_status.clone(),
+        queue_render_cache.clone(),
+    );
+    text_controls.append(&text_font_menu);
+    let text_size_menu = text_size_selector(
+        active_text_size.clone(),
+        document.clone(),
+        history.clone(),
+        canvas.clone(),
+        undo.clone(),
+        redo.clone(),
+        state.clone(),
+        refresh_status.clone(),
+        queue_render_cache.clone(),
+    );
+    text_controls.append(&text_size_menu);
+    props_card.append(&text_controls);
+    info!("present_editor text font section added");
+    left_panel.append(&props_card);
+
+    // 3. View / Zoom Card (Compact unified row)
+    let view_card = GtkBox::new(Orientation::Vertical, 6);
+    view_card.add_css_class("ashot-card");
+    view_card.append(&section_title("View"));
+    let zoom_bar = GtkBox::new(Orientation::Horizontal, 4);
     let zoom_out_button = Button::with_label("\u{2212}");
     zoom_out_button.set_tooltip_text(Some("Zoom out (Ctrl+-)"));
     zoom_out_button.add_css_class("ashot-action-button");
@@ -2102,14 +2291,6 @@ fn present_editor(
     zoom_in_button.set_tooltip_text(Some("Zoom in (Ctrl++)"));
     zoom_in_button.add_css_class("ashot-action-button");
     zoom_in_button.set_size_request(SIDEBAR_ACTION_BUTTON_WIDTH, SIDEBAR_ACTION_BUTTON_HEIGHT);
-    zoom_percent_label.set_hexpand(true);
-    zoom_percent_label.add_css_class("ashot-zoom-label");
-    zoom_controls.append(&zoom_out_button);
-    zoom_controls.append(&zoom_percent_label);
-    zoom_controls.append(&zoom_in_button);
-    left_panel.append(&zoom_controls);
-
-    let zoom_actions = GtkBox::new(Orientation::Horizontal, 6);
     let zoom_reset_button = Button::with_label("100%");
     zoom_reset_button.set_tooltip_text(Some("Actual size (Ctrl+0)"));
     zoom_reset_button.add_css_class("ashot-action-button");
@@ -2118,9 +2299,15 @@ fn present_editor(
     zoom_fit_button.set_tooltip_text(Some("Fit to window"));
     zoom_fit_button.add_css_class("ashot-action-button");
     zoom_fit_button.set_hexpand(true);
-    zoom_actions.append(&zoom_reset_button);
-    zoom_actions.append(&zoom_fit_button);
-    left_panel.append(&zoom_actions);
+    zoom_percent_label.set_hexpand(true);
+    zoom_percent_label.add_css_class("ashot-zoom-label");
+
+    zoom_bar.append(&zoom_out_button);
+    zoom_bar.append(&zoom_percent_label);
+    zoom_bar.append(&zoom_in_button);
+    zoom_bar.append(&zoom_reset_button);
+    zoom_bar.append(&zoom_fit_button);
+    view_card.append(&zoom_bar);
 
     {
         let apply_zoom = apply_zoom.clone();
@@ -2164,134 +2351,9 @@ fn present_editor(
             apply_zoom(fit, cx, cy);
         });
     }
+    left_panel.append(&view_card);
 
-    left_panel.append(&section_title("OCR"));
-    let ocr_tool_button = Button::new();
-    let ocr_tool_content = GtkBox::new(Orientation::Horizontal, 6);
-    ocr_tool_content.set_halign(Align::Center);
-    ocr_tool_content.append(&tool_icon_area(DefaultTool::Ocr));
-    ocr_tool_content.append(&Label::new(Some("OCR")));
-    ocr_tool_button.set_child(Some(&ocr_tool_content));
-    ocr_tool_button.set_tooltip_text(Some("Recognize text from a selected region"));
-    ocr_tool_button.set_hexpand(true);
-    ocr_tool_button.set_size_request(0, SIDEBAR_TOOL_BUTTON_HEIGHT);
-    ocr_tool_button.add_css_class("ashot-tool-button");
-    let document_for_ocr_button = document.clone();
-    let tool_buttons_for_ocr = tool_buttons.clone();
-    let canvas_for_ocr_button = canvas.clone();
-    let state_for_ocr_button = state.clone();
-    let refresh_status_for_ocr = refresh_status.clone();
-    let tool_ui_refresh_for_ocr = tool_ui_refresh.clone();
-    ocr_tool_button.connect_clicked(move |_| {
-        if let Ok(mut document) = document_for_ocr_button.try_borrow_mut() {
-            document.active_tool = DefaultTool::Ocr;
-        }
-        update_tool_button_selection(&tool_buttons_for_ocr, DefaultTool::Ocr);
-        apply_editor_cursor(&canvas_for_ocr_button, DefaultTool::Ocr);
-        if let Some(refresh) = tool_ui_refresh_for_ocr.borrow().as_ref() {
-            refresh(DefaultTool::Ocr);
-        }
-        persist_config_change(&state_for_ocr_button, |config| {
-            config.default_tool = DefaultTool::Ocr;
-        });
-        refresh_status_for_ocr(None);
-    });
-    tool_buttons.borrow_mut().push((DefaultTool::Ocr, ocr_tool_button.clone()));
-    left_panel.append(&ocr_tool_button);
-    let ocr_language_selector = ocr_language_menu(active_ocr_languages.clone(), state.clone());
-    ocr_language_selector.add_css_class("ashot-compact-menu");
-    left_panel.append(&ocr_language_selector);
-    let ocr_filter_symbols_toggle = gtk::CheckButton::with_label("Filter emoji/symbols");
-    ocr_filter_symbols_toggle.set_active(config.ocr_filter_symbols);
-    ocr_filter_symbols_toggle
-        .set_tooltip_text(Some("Remove emoji and decorative symbol noise from OCR text"));
-    ocr_filter_symbols_toggle.add_css_class("ashot-compact-check");
-    let active_ocr_filter_symbols_for_toggle = active_ocr_filter_symbols.clone();
-    let state_for_ocr_filter = state.clone();
-    ocr_filter_symbols_toggle.connect_toggled(move |button| {
-        active_ocr_filter_symbols_for_toggle.set(button.is_active());
-        persist_config_change(&state_for_ocr_filter, |config| {
-            config.ocr_filter_symbols = button.is_active();
-        });
-    });
-    left_panel.append(&ocr_filter_symbols_toggle);
-    info!("present_editor ocr section added");
-    update_tool_button_selection(&tool_buttons, config.default_tool);
-
-    let stroke_previews = Rc::new(RefCell::new(Vec::<DrawingArea>::new()));
-    let color_ui_refresh = Rc::new(RefCell::new(None::<ColorCallback>));
-    let recent_color_recorder = Rc::new(RefCell::new(None::<ColorCallback>));
-    let (color_picker, color_setting_controls) = color_picker_section(
-        active_color.clone(),
-        stroke_previews.clone(),
-        document.clone(),
-        tool_buttons.clone(),
-        color_ui_refresh.clone(),
-        recent_color_recorder.clone(),
-        canvas.clone(),
-        state.clone(),
-        history.clone(),
-        undo.clone(),
-        redo.clone(),
-        refresh_status.clone(),
-        show_toast.clone(),
-        queue_render_cache.clone(),
-        active_magnifier_enabled.clone(),
-        active_magnifier_zoom.clone(),
-        tool_ui_refresh.clone(),
-    );
-    left_panel.append(&color_picker);
-    info!("present_editor color section added");
-
-    let stroke_title = section_title("Stroke / Effect");
-    left_panel.append(&stroke_title);
-    let (stroke_menu, refresh_stroke_control) = stroke_width_dropdown(
-        stroke_title,
-        active_stroke.clone(),
-        active_color.clone(),
-        stroke_previews.clone(),
-        document.clone(),
-        history.clone(),
-        canvas.clone(),
-        undo.clone(),
-        redo.clone(),
-        state.clone(),
-        refresh_status.clone(),
-        queue_render_cache.clone(),
-    );
-    left_panel.append(&stroke_menu);
-    info!("present_editor stroke section added");
-
-    left_panel.append(&section_title("Text"));
-    let text_controls = GtkBox::new(Orientation::Horizontal, TEXT_CONTROL_GAP);
-    text_controls.add_css_class("ashot-text-controls");
-    text_controls.set_size_request(text_controls_width(), -1);
-    let text_font_menu = text_font_selector(
-        active_text_family.clone(),
-        document.clone(),
-        history.clone(),
-        canvas.clone(),
-        undo.clone(),
-        redo.clone(),
-        state.clone(),
-        refresh_status.clone(),
-        queue_render_cache.clone(),
-    );
-    text_controls.append(&text_font_menu);
-    let text_size_menu = text_size_selector(
-        active_text_size.clone(),
-        document.clone(),
-        history.clone(),
-        canvas.clone(),
-        undo.clone(),
-        redo.clone(),
-        state.clone(),
-        refresh_status.clone(),
-        queue_render_cache.clone(),
-    );
-    text_controls.append(&text_size_menu);
-    left_panel.append(&text_controls);
-    info!("present_editor text font section added");
+    update_history_action_buttons(&history, &undo, &redo);
 
     // Grey out the setting controls the active tool doesn't use. Stored so every
     // tool-change path can refresh it; applied once now for the initial tool.
@@ -3621,7 +3683,10 @@ fn present_editor(
     });
 
     refresh_status(None);
-    root.append(&status_label);
+    let status_bar = GtkBox::new(Orientation::Horizontal, 8);
+    status_bar.add_css_class("ashot-status-bar");
+    status_bar.append(&status_label);
+    root.append(&status_bar);
     window.set_content(Some(&toast_overlay));
     window.present();
     info!("present_editor done: {}", image_path.display());
@@ -4484,33 +4549,46 @@ fn install_editor_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
         r#"
+        /* 1. Main Sidebar & Card Containers */
         .ashot-sidebar {
-            padding: 6px;
-            background: alpha(@view_bg_color, 0.42);
+            padding: 10px;
+            background: alpha(@window_bg_color, 0.70);
+            border: 1px solid alpha(currentColor, 0.09);
+            border-radius: 14px;
+        }
+        .ashot-card {
+            padding: 10px 12px;
+            background: alpha(@view_bg_color, 0.65);
             border: 1px solid alpha(currentColor, 0.08);
-            border-radius: 10px;
+            border-radius: 12px;
+            margin-bottom: 8px;
+            box-shadow: 0 2px 6px alpha(black, 0.04);
         }
         .ashot-section-title {
-            margin-top: 2px;
-            margin-bottom: 0;
-            color: alpha(currentColor, 0.62);
-            font-size: 0.78em;
-            font-weight: 700;
-            letter-spacing: 0.03em;
+            margin-top: 0;
+            margin-bottom: 6px;
+            color: alpha(currentColor, 0.60);
+            font-size: 0.74em;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
         }
         .ashot-zoom-label {
             font-feature-settings: "tnum";
             font-weight: 600;
         }
+
+        /* 2. Tool & Action Buttons */
         .ashot-action-button,
         .ashot-tool-button,
         .ashot-compact-menu {
-            background: transparent;
+            background: alpha(@view_bg_color, 0.45);
             border: 1px solid alpha(currentColor, 0.10);
             box-shadow: none;
             border-radius: 8px;
             min-height: 32px;
             padding: 0 6px;
+            transition: all 120ms ease;
         }
         .ashot-tool-button {
             min-width: 42px;
@@ -4519,42 +4597,67 @@ fn install_editor_css() {
         }
         .ashot-action-button:hover,
         .ashot-tool-button:hover {
-            background: alpha(@accent_bg_color, 0.08);
-            border-color: alpha(@accent_bg_color, 0.32);
+            background: alpha(@accent_bg_color, 0.18);
+            border-color: alpha(@accent_bg_color, 0.45);
+            transform: scale(1.04);
         }
         .ashot-tool-icon {
-            color: alpha(currentColor, 0.86);
+            color: alpha(currentColor, 0.88);
         }
         button.active-tool {
-            background: alpha(@accent_bg_color, 0.14);
-            color: @accent_bg_color;
-            border-color: alpha(@accent_bg_color, 0.54);
-            box-shadow: inset 3px 0 0 @accent_bg_color;
+            background: @accent_bg_color;
+            color: @accent_fg_color;
+            border: 1.5px solid alpha(white, 0.35);
+            box-shadow: 0 0 12px alpha(@accent_bg_color, 0.50), 0 2px 6px alpha(black, 0.25);
+            font-weight: 700;
         }
         button.active-tool label,
         button.active-tool .ashot-tool-icon {
-            color: @accent_bg_color;
+            color: @accent_fg_color;
         }
+
+        /* 3. Output Actions */
         .ashot-action-primary {
-            background: alpha(@accent_bg_color, 0.16);
-            color: @accent_bg_color;
-            border-color: alpha(@accent_bg_color, 0.55);
+            background: @accent_bg_color;
+            color: @accent_fg_color;
+            border: 1px solid alpha(black, 0.15);
+            border-radius: 9px;
+            font-weight: 700;
+            font-size: 0.96em;
+            padding: 0 12px;
+            min-height: 36px;
+            box-shadow: 0 3px 10px alpha(@accent_bg_color, 0.40);
+            transition: all 120ms ease;
+        }
+        .ashot-action-primary:hover {
+            background: shade(@accent_bg_color, 1.10);
+            color: @accent_fg_color;
+            box-shadow: 0 4px 14px alpha(@accent_bg_color, 0.55);
+            transform: translateY(-1px);
         }
         .ashot-action-primary image,
         .ashot-action-primary label {
-            color: @accent_bg_color;
+            color: @accent_fg_color;
         }
         .ashot-output-more {
             min-width: 40px;
             min-height: 34px;
             padding: 0;
             border-radius: 8px;
+            background: alpha(@view_bg_color, 0.45);
+            border: 1px solid alpha(currentColor, 0.10);
+        }
+        .ashot-output-more:hover {
+            background: alpha(@accent_bg_color, 0.15);
+            border-color: alpha(@accent_bg_color, 0.40);
         }
         .ashot-output-menu button {
             min-width: 172px;
             min-height: 36px;
             border-radius: 7px;
         }
+
+        /* 4. Color & Properties */
         .ashot-color-header {
             margin-top: -1px;
         }
@@ -4563,16 +4666,38 @@ fn install_editor_css() {
             min-height: 30px;
             padding: 0 7px;
             border-radius: 8px;
-            background: alpha(@view_bg_color, 0.56);
-            border: 1px solid alpha(currentColor, 0.10);
+            background: alpha(@view_bg_color, 0.65);
+            border: 1px solid alpha(currentColor, 0.12);
+            font-weight: 600;
         }
         .ashot-color-value-button:hover {
-            background: alpha(@accent_bg_color, 0.08);
-            border-color: alpha(@accent_bg_color, 0.28);
+            background: alpha(@accent_bg_color, 0.16);
+            border-color: alpha(@accent_bg_color, 0.38);
         }
         .ashot-eyedropper-button {
             min-width: 30px;
             min-height: 30px;
+        }
+        .ashot-quick-palette {
+            padding: 5px 8px;
+            background: alpha(@view_bg_color, 0.55);
+            border-radius: 999px;
+            border: 1px solid alpha(currentColor, 0.08);
+            margin-top: 5px;
+            margin-bottom: 4px;
+        }
+        .ashot-color-dot {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0;
+            border-radius: 999px;
+            background: transparent;
+            border: 0;
+            box-shadow: none;
+            transition: transform 120ms ease;
+        }
+        .ashot-color-dot:hover {
+            transform: scale(1.25);
         }
         .ashot-magnifier-row {
             margin-top: 2px;
@@ -4618,9 +4743,11 @@ fn install_editor_css() {
             border-radius: 999px;
             background: transparent;
             box-shadow: none;
+            transition: transform 120ms ease;
         }
         .ashot-color-memory-button:hover {
-            background: alpha(@accent_bg_color, 0.12);
+            background: alpha(@accent_bg_color, 0.14);
+            transform: scale(1.1);
         }
         .ashot-color-memory-button:disabled {
             opacity: 0.52;
@@ -4635,7 +4762,7 @@ fn install_editor_css() {
             border-radius: 8px;
         }
         .ashot-stroke-control {
-            background: alpha(@view_bg_color, 0.38);
+            background: alpha(@view_bg_color, 0.42);
             border: 1px solid alpha(currentColor, 0.08);
             border-radius: 9px;
             padding: 5px;
@@ -4655,11 +4782,11 @@ fn install_editor_css() {
             min-width: 80px;
         }
         .ashot-font-popover {
-            padding: 2px;
+            padding: 4px;
         }
         .ashot-font-search {
             min-height: 34px;
-            margin-bottom: 2px;
+            margin-bottom: 4px;
         }
         .ashot-font-list {
             border-radius: 10px;
@@ -4680,8 +4807,8 @@ fn install_editor_css() {
             background: alpha(@accent_bg_color, 0.08);
         }
         .ashot-font-row-selected {
-            background: alpha(@accent_bg_color, 0.12);
-            border-color: alpha(@accent_bg_color, 0.22);
+            background: alpha(@accent_bg_color, 0.14);
+            border-color: alpha(@accent_bg_color, 0.24);
         }
         .ashot-font-check {
             color: @accent_bg_color;
@@ -4708,7 +4835,7 @@ fn install_editor_css() {
         }
         .ashot-text-size-popover {
             min-width: 112px;
-            padding: 2px;
+            padding: 4px;
         }
         .ashot-text-size-title {
             font-weight: 700;
@@ -4732,7 +4859,7 @@ fn install_editor_css() {
             background: transparent;
         }
         .ashot-text-size-option:hover {
-            background: alpha(@accent_bg_color, 0.10);
+            background: alpha(@accent_bg_color, 0.12);
         }
         .ashot-text-size-option-selected {
             color: @accent_fg_color;
@@ -4749,24 +4876,40 @@ fn install_editor_css() {
             margin-top: -2px;
             font-size: 0.86em;
         }
+
+        /* 5. Canvas & Status Bar */
         .ashot-canvas-frame {
-            background: mix(@window_bg_color, @view_bg_color, 0.45);
-            border-radius: 10px;
-            padding: 12px;
+            background: mix(@window_bg_color, @view_bg_color, 0.55);
+            border-radius: 12px;
+            padding: 14px;
         }
         .ashot-canvas-surface {
             background: @view_bg_color;
-            box-shadow: 0 8px 28px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.16);
+            box-shadow: 0 18px 56px alpha(black, 0.35), 0 0 0 1px alpha(currentColor, 0.12);
+            border-radius: 6px;
+        }
+        .ashot-status-bar {
+            padding: 6px 14px;
+            background: alpha(@view_bg_color, 0.65);
+            border: 1px solid alpha(currentColor, 0.08);
+            border-radius: 10px;
+            margin: 2px 6px 6px 6px;
+        }
+        .ashot-status-bar label {
+            font-size: 0.84em;
+            font-weight: 600;
+            color: alpha(currentColor, 0.85);
         }
         .ashot-popover-panel {
             padding: 12px;
         }
         .ashot-osd {
-            background: alpha(black, 0.68);
+            background: alpha(black, 0.72);
             color: white;
-            border-radius: 7px;
-            padding: 4px 8px;
+            border-radius: 8px;
+            padding: 5px 10px;
             font-size: 0.86em;
+            box-shadow: 0 4px 12px alpha(black, 0.25);
         }
         .ashot-status {
             padding: 5px 8px;
@@ -4778,6 +4921,29 @@ fn install_editor_css() {
         .ashot-error {
             color: @error_color;
         }
+
+        /* 6. Launcher UI */
+        .ashot-launcher-mode-btn {
+            min-height: 52px;
+            border-radius: 10px;
+            border: 1px solid alpha(currentColor, 0.09);
+            background: alpha(@view_bg_color, 0.45);
+            transition: all 150ms ease;
+        }
+        .ashot-launcher-mode-btn:hover {
+            background: alpha(@accent_bg_color, 0.12);
+            border-color: alpha(@accent_bg_color, 0.35);
+        }
+        .ashot-launcher-hint {
+            padding: 8px 12px;
+            background: alpha(@accent_bg_color, 0.08);
+            border: 1px solid alpha(@accent_bg_color, 0.18);
+            border-radius: 8px;
+            color: alpha(currentColor, 0.78);
+            font-size: 0.84em;
+        }
+
+        /* 7. OCR Result Dialog */
         .ashot-ocr-dialog {
             background: @window_bg_color;
         }
@@ -4788,18 +4954,19 @@ fn install_editor_css() {
             min-width: 34px;
             min-height: 34px;
             border-radius: 999px;
-            background: alpha(@accent_bg_color, 0.13);
+            background: alpha(@accent_bg_color, 0.14);
             color: @accent_bg_color;
+            font-weight: 700;
         }
         .ashot-ocr-status-icon.error {
-            background: alpha(@error_color, 0.13);
+            background: alpha(@error_color, 0.14);
             color: @error_color;
         }
         .ashot-ocr-card {
             background: alpha(@view_bg_color, 0.72);
             border: 1px solid alpha(currentColor, 0.08);
             border-radius: 10px;
-            padding: 1px;
+            padding: 2px;
         }
         .ashot-ocr-card.error {
             border-color: alpha(@error_color, 0.34);
@@ -4813,14 +4980,14 @@ fn install_editor_css() {
             background: alpha(@view_bg_color, 0.82);
             border: 1px solid alpha(currentColor, 0.10);
             border-radius: 9px;
-            padding: 8px;
+            padding: 8px 10px;
         }
         .ashot-ocr-command label {
             font-family: monospace;
             font-size: 0.88em;
         }
         .ashot-ocr-actions {
-            padding-top: 2px;
+            padding-top: 4px;
         }
         "#,
     );
@@ -5095,12 +5262,22 @@ fn tool_icon_stroke_width() -> f64 {
 fn ocr_language_menu(
     active_languages: Rc<RefCell<Vec<String>>>,
     state: Arc<ServiceState>,
-) -> MenuButton {
-    let menu = MenuButton::new();
+) -> Button {
+    let menu = Button::new();
+    let menu_content = GtkBox::new(Orientation::Horizontal, 4);
+    menu_content.set_halign(Align::Center);
+    let label = Label::new(None);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_width_chars(11);
+    label.set_max_width_chars(13);
+    label.set_hexpand(true);
     if let Ok(languages) = active_languages.try_borrow() {
-        menu.set_label(&ocr_language_label(&languages));
+        label.set_text(&ocr_language_label(&languages));
+        menu.set_tooltip_text(Some(&format!("OCR Language: {}", ocr_language_summary(&languages))));
     }
-    menu.set_tooltip_text(Some("Select OCR language"));
+    menu_content.append(&label);
+    menu_content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+    menu.set_child(Some(&menu_content));
     menu.set_hexpand(true);
 
     let popover = Popover::new();
@@ -5119,13 +5296,18 @@ fn ocr_language_menu(
 
         let language_code = language.tesseract_code.to_string();
         let active_languages_for_toggle = active_languages.clone();
+        let label_for_toggle = label.clone();
         let menu_for_toggle = menu.clone();
         let checks_for_toggle = checks.clone();
         let state_for_toggle = state.clone();
         check.connect_toggled(move |button| {
             if let Ok(mut languages) = active_languages_for_toggle.try_borrow_mut() {
                 update_ocr_language_selection(&mut languages, &language_code, button.is_active());
-                menu_for_toggle.set_label(&ocr_language_label(&languages));
+                label_for_toggle.set_text(&ocr_language_label(&languages));
+                menu_for_toggle.set_tooltip_text(Some(&format!(
+                    "OCR Language: {}",
+                    ocr_language_summary(&languages)
+                )));
                 let persisted = languages.clone();
                 persist_config_change(&state_for_toggle, |config| {
                     config.ocr_languages = persisted;
@@ -5148,7 +5330,11 @@ fn ocr_language_menu(
     }
 
     popover.set_child(Some(&root));
-    menu.set_popover(Some(&popover));
+    popover.set_parent(&menu);
+    let popover_for_click = popover.clone();
+    menu.connect_clicked(move |_| {
+        popover_for_click.popup();
+    });
     menu
 }
 
@@ -5976,6 +6162,62 @@ fn draw_eyedropper_magnifier(
     let _ = cr.restore();
 }
 
+fn quick_palette_row(refresh_ui: &Rc<dyn Fn(Color)>) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 5);
+    row.add_css_class("ashot-quick-palette");
+    row.set_halign(Align::Center);
+    row.set_margin_top(4);
+    row.set_margin_bottom(2);
+
+    let colors: [(Color, &'static str); 8] = [
+        (Color { r: 235, g: 59, b: 53, a: 255 }, "#EB3B35 Red"),
+        (Color { r: 250, g: 130, b: 20, a: 255 }, "#FA8214 Orange"),
+        (Color { r: 253, g: 216, b: 53, a: 255 }, "#FDD835 Yellow"),
+        (Color { r: 67, g: 160, b: 71, a: 255 }, "#43A047 Green"),
+        (Color { r: 0, g: 172, b: 193, a: 255 }, "#00ACC1 Cyan"),
+        (Color { r: 30, g: 136, b: 229, a: 255 }, "#1E88E5 Blue"),
+        (Color { r: 142, g: 36, b: 170, a: 255 }, "#8E24AA Purple"),
+        (Color { r: 33, g: 33, b: 33, a: 255 }, "#212121 Black"),
+    ];
+
+    for (color, tip) in colors {
+        let btn = Button::new();
+        btn.add_css_class("flat");
+        btn.add_css_class("ashot-color-dot");
+        btn.set_tooltip_text(Some(tip));
+        btn.set_size_request(24, 24);
+
+        let swatch = DrawingArea::new();
+        swatch.set_content_width(18);
+        swatch.set_content_height(18);
+        swatch.set_draw_func(move |_, cr, width, height| {
+            let _ = cr.save();
+            let radius = (width.min(height) as f64 * 0.5) - 1.0;
+            cr.arc(width as f64 * 0.5, height as f64 * 0.5, radius, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(
+                color.r as f64 / 255.0,
+                color.g as f64 / 255.0,
+                color.b as f64 / 255.0,
+                color.a as f64 / 255.0,
+            );
+            let _ = cr.fill();
+            cr.arc(width as f64 * 0.5, height as f64 * 0.5, radius, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
+            let _ = cr.restore();
+        });
+        btn.set_child(Some(&swatch));
+
+        let refresh_ui = refresh_ui.clone();
+        btn.connect_clicked(move |_| {
+            refresh_ui(color);
+        });
+        row.append(&btn);
+    }
+    row
+}
+
 #[allow(clippy::too_many_arguments)]
 fn color_picker_section(
     active_color: Rc<Cell<Color>>,
@@ -6072,8 +6314,6 @@ fn color_picker_section(
 
     let recent_row = color_memory_row("Recent", &recent_buttons);
     let favorite_row = color_memory_row("Favorite", &favorite_buttons);
-    container.append(&recent_row);
-    container.append(&favorite_row);
     container.append(&eyedropper_magnifier_control_row(
         active_magnifier_enabled.clone(),
         active_magnifier_zoom.clone(),
@@ -6579,16 +6819,23 @@ fn color_picker_section(
     });
 
     refresh_ui(active_color.get());
+    let quick_palette = quick_palette_row(&refresh_ui);
+    container.append(&quick_palette);
+    container.append(&recent_row);
+    container.append(&favorite_row);
     popover.set_child(Some(&root));
     popover.set_parent(&menu_button);
     let popover_for_click = popover.clone();
     menu_button.connect_clicked(move |_| {
         popover_for_click.popup();
     });
-    // The color swatch + value/picker button are the toggle-able "color setting"
+    // The color swatch + value/picker button + quick palette are the toggle-able "color setting"
     // controls; the eyedropper button is a tool selector and stays enabled.
-    let color_setting_controls: Vec<gtk::Widget> =
-        vec![header_preview.upcast::<gtk::Widget>(), menu_button.upcast::<gtk::Widget>()];
+    let color_setting_controls: Vec<gtk::Widget> = vec![
+        header_preview.upcast::<gtk::Widget>(),
+        menu_button.upcast::<gtk::Widget>(),
+        quick_palette.upcast::<gtk::Widget>(),
+    ];
     (container, color_setting_controls)
 }
 
