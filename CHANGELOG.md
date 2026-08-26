@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The editor's Output menu can copy the finished screenshot as a compressed JPEG
+  using the configured JPEG quality while keeping the editor open.
 - `Ctrl+Shift+C` copies the edited screenshot to the clipboard and exits; the
   Copy & Exit button advertises the shortcut in its tooltip.
 

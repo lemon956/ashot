@@ -11,7 +11,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::render_cache::{RenderCache, RenderCacheCallback, save_png_bytes_to_dir_with_filename};
+use crate::render_cache::{
+    RenderCache, RenderCacheCallback, compress_png_bytes_for_clipboard,
+    save_png_bytes_to_dir_with_filename,
+};
 use anyhow::{Context, Result};
 use ashot_capture::{CaptureClient, CaptureError};
 use ashot_core::{
@@ -1732,7 +1735,13 @@ fn present_editor(
     let redo = action_icon_button("edit-redo-symbolic", "Redo (Ctrl+Y)");
     let copy = action_icon_button("edit-copy-symbolic", "Copy to Clipboard (Ctrl+C)");
     let pin = action_icon_button("view-pin-symbolic", "Pin Screenshot");
-    let [save_label, save_to_label, save_exit_label] = output_action_menu_items();
+    let [copy_compressed_label, save_label, save_to_label, save_exit_label] =
+        output_action_menu_items();
+    let copy_compressed = action_text_button(
+        "edit-copy-symbolic",
+        copy_compressed_label,
+        "Copy a compressed JPEG to clipboard",
+    );
     let save = action_text_button("document-save-symbolic", save_label, "Save (Ctrl+S)");
     let copy_exit = action_text_button(
         "edit-copy-symbolic",
@@ -2032,7 +2041,7 @@ fn present_editor(
     copy_exit.set_hexpand(true);
     output_actions.append(&copy_exit);
     copy_exit.add_css_class("ashot-action-primary");
-    let output_more = output_actions_menu(&save, &save_to, &save_close);
+    let output_more = output_actions_menu(&copy_compressed, &save, &save_to, &save_close);
     output_actions.append(&output_more);
     left_panel.append(&output_actions);
     update_history_action_buttons(&history, &undo, &redo);
@@ -3414,6 +3423,67 @@ fn present_editor(
         });
     });
 
+    let doc_for_copy_compressed = document.clone();
+    let state_for_copy_compressed = state.clone();
+    let render_cache_for_copy_compressed = render_cache.clone();
+    let runtime_for_copy_compressed = runtime.clone();
+    let refresh_status_for_copy_compressed = refresh_status.clone();
+    let show_toast_for_copy_compressed = show_toast.clone();
+    copy_compressed.connect_clicked(move |button| {
+        set_button_loading(button, true);
+        let Some(annotations) = annotation_snapshot_for_draw(&doc_for_copy_compressed) else {
+            show_toast_for_copy_compressed("Copy compressed failed: editor is busy");
+            set_button_loading(button, false);
+            return;
+        };
+        let jpeg_quality = state_for_copy_compressed.config_snapshot().jpeg_quality;
+        refresh_status_for_copy_compressed(Some("Compressing...".to_string()));
+        let runtime_for_result = runtime_for_copy_compressed.clone();
+        let button_for_result = button.clone();
+        let refresh_status_for_result = refresh_status_for_copy_compressed.clone();
+        let show_toast_for_result = show_toast_for_copy_compressed.clone();
+        let callback: RenderCacheCallback = Box::new(move |result| match result {
+            Ok(png_bytes) => {
+                let button_for_compression = button_for_result.clone();
+                let refresh_status_for_compression = refresh_status_for_result.clone();
+                let show_toast_for_compression = show_toast_for_result.clone();
+                compress_png_bytes_for_clipboard_async(
+                    runtime_for_result,
+                    png_bytes,
+                    jpeg_quality,
+                    move |result| {
+                        match result.and_then(|jpeg_bytes| {
+                            copy_image_bytes_to_clipboard(jpeg_bytes, "image/jpeg")
+                        }) {
+                            Ok(()) => show_toast_for_compression("Copied compressed JPEG"),
+                            Err(error) => {
+                                error!("{error}");
+                                show_toast_for_compression(&format!(
+                                    "Copy compressed failed: {error}"
+                                ));
+                            }
+                        }
+                        refresh_status_for_compression(None);
+                        set_button_loading(&button_for_compression, false);
+                    },
+                );
+            }
+            Err(error) => {
+                error!("{error}");
+                show_toast_for_result(&format!("Copy compressed failed: {error}"));
+                refresh_status_for_result(None);
+                set_button_loading(&button_for_result, false);
+            }
+        });
+        if let Ok(mut render_cache) = render_cache_for_copy_compressed.try_borrow_mut() {
+            render_cache.request_latest(annotations, callback);
+        } else {
+            show_toast_for_copy_compressed("Copy compressed failed: renderer is busy");
+            refresh_status_for_copy_compressed(None);
+            set_button_loading(button, false);
+        }
+    });
+
     let doc_for_copy = document.clone();
     let render_cache_for_copy = render_cache.clone();
     let refresh_status_for_copy = refresh_status.clone();
@@ -3826,13 +3896,22 @@ fn output_action_primary_tooltip() -> &'static str {
     "Copy and Exit (Ctrl+Shift+C)"
 }
 
-fn output_action_menu_items() -> [&'static str; 3] {
-    ["Save", "Save To", "Save & Exit"]
+fn output_action_menu_items() -> [&'static str; 4] {
+    ["Copy Compressed", "Save", "Save To", "Save & Exit"]
 }
 
-fn output_actions_menu(save: &Button, save_to: &Button, copy_close: &Button) -> MenuButton {
+fn output_action_menu_tooltip() -> &'static str {
+    "More output actions"
+}
+
+fn output_actions_menu(
+    copy_compressed: &Button,
+    save: &Button,
+    save_to: &Button,
+    copy_close: &Button,
+) -> MenuButton {
     let menu = MenuButton::new();
-    menu.set_tooltip_text(Some("More save actions"));
+    menu.set_tooltip_text(Some(output_action_menu_tooltip()));
     menu.set_size_request(SIDEBAR_ACTION_BUTTON_WIDTH, SIDEBAR_ACTION_BUTTON_HEIGHT);
     menu.add_css_class("flat");
     menu.add_css_class("ashot-action-button");
@@ -3847,7 +3926,7 @@ fn output_actions_menu(save: &Button, save_to: &Button, copy_close: &Button) -> 
     list.set_margin_start(6);
     list.set_margin_end(6);
 
-    for button in [save, save_to, copy_close] {
+    for button in [copy_compressed, save, save_to, copy_close] {
         button.set_hexpand(true);
         button.add_css_class("flat");
         list.append(button);
@@ -8042,16 +8121,56 @@ fn render_document_png_bytes(
     Ok(cursor.into_inner())
 }
 
-fn copy_png_bytes_to_clipboard(png_bytes: Arc<Vec<u8>>) -> std::result::Result<(), String> {
+fn copy_image_bytes_to_clipboard(
+    image_bytes: Arc<Vec<u8>>,
+    mime_type: &'static str,
+) -> std::result::Result<(), String> {
     let Some(display) = gtk::gdk::Display::default() else {
         return Err("clipboard is unavailable".to_string());
     };
-    let bytes = glib::Bytes::from_owned(png_bytes.as_ref().clone());
-    let provider = gtk::gdk::ContentProvider::for_bytes("image/png", &bytes);
+    let bytes = glib::Bytes::from_owned(image_bytes.as_ref().clone());
+    let provider = gtk::gdk::ContentProvider::for_bytes(mime_type, &bytes);
     display
         .clipboard()
         .set_content(Some(&provider))
         .map_err(|error| format!("failed to copy image to clipboard: {error}"))
+}
+
+fn copy_png_bytes_to_clipboard(png_bytes: Arc<Vec<u8>>) -> std::result::Result<(), String> {
+    copy_image_bytes_to_clipboard(png_bytes, "image/png")
+}
+
+fn compress_png_bytes_for_clipboard_async<F>(
+    runtime: Handle,
+    png_bytes: Arc<Vec<u8>>,
+    jpeg_quality: u8,
+    on_done: F,
+) where
+    F: FnOnce(std::result::Result<Arc<Vec<u8>>, String>) + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    runtime.spawn_blocking(move || {
+        let result =
+            compress_png_bytes_for_clipboard(png_bytes.as_ref(), jpeg_quality).map(Arc::new);
+        let _ = tx.send(result);
+    });
+
+    let on_done = Rc::new(RefCell::new(Some(on_done)));
+    glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+        Ok(result) => {
+            if let Some(on_done) = on_done.borrow_mut().take() {
+                on_done(result);
+            }
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            if let Some(on_done) = on_done.borrow_mut().take() {
+                on_done(Err("compression task stopped unexpectedly".to_string()));
+            }
+            glib::ControlFlow::Break
+        }
+    });
 }
 
 fn copy_text_to_clipboard(text: &str) {
@@ -8820,15 +8939,15 @@ mod tests {
         mosaic_pixel_size_for_stroke, moving_delta_and_update, next_pin_scale_save_generation,
         normalized_save_filename, ocr_language_label, ocr_result_body_text,
         ocr_result_primary_action, ocr_result_title, ocr_space_curl_args, ocr_space_language_arg,
-        output_action_menu_items, output_action_primary_label, output_action_primary_tooltip,
-        parse_hex_color, parse_ocr_space_response, pin_click_action, pin_click_controller_button,
-        pin_context_menu_labels, pin_context_popover_rect, pin_dimension_label, pin_display_size,
-        pin_editor_should_close_after_success, pin_initial_scale, pin_initial_scale_with_saved,
-        pin_picture_can_target, pin_picture_size, pin_scale_save_generation_is_current,
-        pin_should_represent_before_action, pin_viewer_arg, pin_viewer_launch_command,
-        pin_window_policy, pin_window_size, pin_window_size_for_scale, pin_window_tag,
-        pin_zoom_from_scroll, pin_zoom_geometry, push_recent_color, remove_favorite_color,
-        render_document_png_bytes, rgb_to_hsl, rgb_to_hsv, rgba_color_at,
+        output_action_menu_items, output_action_menu_tooltip, output_action_primary_label,
+        output_action_primary_tooltip, parse_hex_color, parse_ocr_space_response, pin_click_action,
+        pin_click_controller_button, pin_context_menu_labels, pin_context_popover_rect,
+        pin_dimension_label, pin_display_size, pin_editor_should_close_after_success,
+        pin_initial_scale, pin_initial_scale_with_saved, pin_picture_can_target, pin_picture_size,
+        pin_scale_save_generation_is_current, pin_should_represent_before_action, pin_viewer_arg,
+        pin_viewer_launch_command, pin_window_policy, pin_window_size, pin_window_size_for_scale,
+        pin_window_tag, pin_zoom_from_scroll, pin_zoom_geometry, push_recent_color,
+        remove_favorite_color, render_document_png_bytes, rgb_to_hsl, rgb_to_hsv, rgba_color_at,
         save_editor_document_to_dir_with_filename, scaled_canvas_point, set_active_text_edit,
         set_editor_image_source, startup_mode_from_args, stroke_control_title,
         stroke_control_value_label, suggested_save_filename_at, take_active_text_edit,
@@ -9218,7 +9337,11 @@ mod tests {
     #[test]
     fn output_actions_keep_done_primary_and_group_secondary_items() {
         assert_eq!(output_action_primary_label(), "Copy & Exit");
-        assert_eq!(output_action_menu_items(), ["Save", "Save To", "Save & Exit"]);
+        assert_eq!(
+            output_action_menu_items(),
+            ["Copy Compressed", "Save", "Save To", "Save & Exit"]
+        );
+        assert_eq!(output_action_menu_tooltip(), "More output actions");
     }
 
     #[test]

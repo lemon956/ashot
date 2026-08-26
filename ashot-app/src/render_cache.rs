@@ -245,6 +245,14 @@ impl RenderCache {
     }
 }
 
+pub(crate) fn compress_png_bytes_for_clipboard(
+    png_bytes: &[u8],
+    jpeg_quality: u8,
+) -> std::result::Result<Vec<u8>, String> {
+    transcode_png_bytes(png_bytes, ExportFormat::Jpeg, jpeg_quality)
+        .map_err(|source| format!("failed to encode compressed JPEG: {source}"))
+}
+
 pub fn save_png_bytes_to_dir_with_filename(
     save_dir: &Path,
     png_bytes: &[u8],
@@ -292,7 +300,7 @@ mod tests {
 
     use super::{
         RenderCacheJobResult, RenderCacheState, RenderCacheStateAction,
-        save_png_bytes_to_dir_with_filename,
+        compress_png_bytes_for_clipboard, save_png_bytes_to_dir_with_filename,
     };
     use ashot_core::{Annotation, AnnotationData, Color, Point};
 
@@ -349,6 +357,24 @@ mod tests {
             RenderCacheStateAction::Wait
         );
         assert!(!state.has_completed_bytes_for(&first_job.annotations));
+    }
+
+    #[test]
+    fn compressed_clipboard_bytes_are_jpeg_and_preserve_dimensions() {
+        use ashot_core::export::encode_png_bytes;
+        use image::{DynamicImage, Rgba};
+
+        let mut canvas = DynamicImage::new_rgba8(6, 4).to_rgba8();
+        for (index, pixel) in canvas.pixels_mut().enumerate() {
+            *pixel = Rgba([(index * 17) as u8, (index * 9) as u8, (index * 5) as u8, 255]);
+        }
+        let png = encode_png_bytes(&canvas).expect("png bytes");
+
+        let jpeg = compress_png_bytes_for_clipboard(&png, 75).expect("compressed jpeg");
+
+        assert_eq!(&jpeg[0..3], &[0xFF, 0xD8, 0xFF]);
+        let decoded = image::load_from_memory(&jpeg).expect("decode jpeg");
+        assert_eq!((decoded.width(), decoded.height()), (6, 4));
     }
 
     #[test]
