@@ -1141,9 +1141,8 @@ fn present_launcher(app: &adw::Application, state: Arc<ServiceState>, runtime: H
     let title = Label::new(Some("Select Capture Mode"));
     title.add_css_class("title-3");
     title.set_xalign(0.0);
-    let subtitle = Label::new(Some(
-        "Choose a region, fullscreen display, or an active window to capture.",
-    ));
+    let subtitle =
+        Label::new(Some("Choose a region, fullscreen display, or an active window to capture."));
     subtitle.add_css_class("dim-label");
     subtitle.set_wrap(true);
     subtitle.set_xalign(0.0);
