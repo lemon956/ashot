@@ -19,6 +19,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="0.3.8" date="2026-12-15">
+      <description>
+        <p>Security updates for JSON parsing and URL handling.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-04-30">
       <description>
         <p>Initial application package with version metadata.</p>

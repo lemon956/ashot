@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-15
+
+### Security
+
+- Updated `serde_json` to 1.0.157 and `url` to 2.5.9 to fix four vulnerabilities
+  in JSON deserialization and URL handling.
+
+## [0.2.9–0.3.7]
+
 ### Added
 
 - The editor's Output menu can copy the finished screenshot as a compressed JPEG
@@ -114,7 +123,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flameshot-style CLI surface (`gui`, `full`, `screen`, `launcher`, `config`).
 - OCR via local Tesseract with an optional OCR.space online backend.
 
-[Unreleased]: https://github.com/lemon956/ashot/compare/v0.2.8...HEAD
+[Unreleased]: https://github.com/lemon956/ashot/compare/v0.3.8...HEAD
+[0.3.8]: https://github.com/lemon956/ashot/compare/v0.3.7...v0.3.8
+[0.2.9–0.3.7]: https://github.com/lemon956/ashot/compare/v0.2.8...v0.3.7
 [0.2.8]: https://github.com/lemon956/ashot/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/lemon956/ashot/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/lemon956/ashot/compare/v0.2.5...v0.2.6
